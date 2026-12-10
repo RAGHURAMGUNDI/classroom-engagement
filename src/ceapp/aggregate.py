@@ -11,11 +11,18 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+from .research.uncertainty import ShareWithUncertainty, z_for
+
 ZONES = ("front", "middle", "back")
-SHARE_KEYS = ("facing_front", "head_up", "looking_down", "upright")
+PROB_KEYS = {"facing_front": "p_facing", "head_up": "p_head_up", "looking_down": "p_looking_down"}
 
 
-def zone_of(y_norm: float, cfg: Dict) -> str:
+def zone_of(y_norm: float, cfg: Dict, room=None) -> str:
+    """Front/middle/back by distance from the board (if calibrated) or image height."""
+    r = cfg.get("room", {})
+    if room is not None and r.get("front_until_m") is not None:
+        d = float(room[1])
+        return "front" if d < r["front_until_m"] else ("middle" if d < r["middle_until_m"] else "back")
     z = cfg["zones"]
     if y_norm < z["back_until"]:
         return "back"
@@ -24,34 +31,38 @@ def zone_of(y_norm: float, cfg: Dict) -> str:
     return "front"
 
 
-class _Shares:
-    """Running sums for share-of-people indicators."""
-
+class _ZoneShares:
     def __init__(self):
-        self.yes = defaultdict(float)
+        self.sums = defaultdict(float)
         self.n = defaultdict(float)
         self.people = []
-        self.hand_raises = 0
+        self.hands = 0
         self.move_sum, self.move_n = 0.0, 0
 
-    def add_frame(self, states: List[Dict], hand_raises: int, moves: List[float]):
+    def add_frame(self, states: List[Dict]):
         self.people.append(len(states))
-        for k in SHARE_KEYS:
-            vals = [s[k] for s in states if s[k] is not None]
+        posture = [s for s in states if not s.get("excluded")]
+        for key, pk in PROB_KEYS.items():
+            vals = [s[pk] for s in posture if s.get(pk) is not None]
             if vals:
-                self.yes[k] += sum(vals) / len(vals)
-                self.n[k] += 1
-        self.hand_raises += hand_raises
-        self.move_sum += sum(moves)
-        self.move_n += len(moves)
+                self.sums[key] += float(np.mean(vals))
+                self.n[key] += 1
+        ups = [s["upright"] for s in posture if s.get("upright") is not None]
+        if ups:
+            self.sums["upright"] += sum(ups) / len(ups)
+            self.n["upright"] += 1
+        self.hands += sum(int(s.get("hand_onset", 0)) for s in states)
+        mv = [s["movement"] for s in states if s.get("movement") is not None]
+        self.move_sum += sum(mv)
+        self.move_n += len(mv)
 
-    def result(self, min_group: int) -> Dict[str, Optional[float]]:
-        people_mean = float(np.mean(self.people)) if self.people else 0.0
-        ok = people_mean >= min_group
-        out = {"people_mean": round(people_mean, 2), "insufficient": int(not ok)}
-        for k in SHARE_KEYS:
-            out[f"{k}_pct"] = round(100 * self.yes[k] / self.n[k], 1) if ok and self.n[k] else None
-        out["hand_raises"] = self.hand_raises if ok else None
+    def result(self, min_group: int) -> Dict:
+        pm = float(np.mean(self.people)) if self.people else 0.0
+        ok = pm >= min_group
+        out = {"people_mean": round(pm, 2), "insufficient": int(not ok)}
+        for k in ("facing_front", "head_up", "looking_down", "upright"):
+            out[f"{k}_pct"] = round(100 * self.sums[k] / self.n[k], 1) if ok and self.n[k] else None
+        out["hand_raises"] = self.hands if ok else None
         out["movement"] = round(self.move_sum / self.move_n, 4) if ok and self.move_n else None
         return out
 
@@ -63,40 +74,58 @@ class MinuteAggregator:
         self.expected = cfg["privacy"].get("expected_students")
         self.bin_s = cfg["features"]["sync_bin_s"]
         self.sync_share = cfg["features"]["sync_event_share"]
+        u = cfg.get("uncertainty", {})
+        self.max_ci = u.get("max_ci_width", 40)
+        self.z = z_for(u.get("confidence_level", 0.95))
         self.reset()
 
     def reset(self):
-        self.cls = _Shares()
-        self.zones = {z: _Shares() for z in ZONES}
+        self.cls = _ZoneShares()
+        self.zones = {z: _ZoneShares() for z in ZONES}
+        self.prob = {k: ShareWithUncertainty() for k in PROB_KEYS}
         self.conf, self.missing, self.latency = [], [], []
-        self.upright_measurable, self.upright_total = 0, 0
+        self.upright_measurable = self.upright_total = 0
+        self.excluded = self.person_frames = 0
         self.frames = 0
         self.sync_bins = defaultdict(lambda: {"changed": set(), "visible": []})
 
-    def add_frame(self, t: float, states: List[Dict], hand_events: int, frame_h: int, latency_ms: float):
-        """states: one dict per visible tracked person (in memory only)."""
+    def add_frame(self, t: float, states: List[Dict], latency_ms: float):
+        """states: one dict per visible tracked student (in memory only)."""
         self.frames += 1
         self.latency.append(latency_ms)
-        moves = [s["movement"] for s in states if s["movement"] is not None]
-        self.cls.add_frame(states, hand_events, moves)
+        self.cls.add_frame(states)
         for z in ZONES:
-            zs = [s for s in states if zone_of(s["y"] / frame_h, self.cfg) == z]
-            zm = [s["movement"] for s in zs if s["movement"] is not None]
-            self.zones[z].add_frame(zs, sum(s["hand_event"] for s in zs), zm)
+            self.zones[z].add_frame([s for s in states if s["zone"] == z])
+        posture = [s for s in states if not s.get("excluded")]
+        for key, pk in PROB_KEYS.items():
+            self.prob[key].add_frame([s.get(pk) for s in posture])
         for s in states:
+            self.person_frames += 1
+            self.excluded += int(bool(s.get("excluded")))
             self.conf.append(s["conf"])
             self.missing.append(s["missing"])
-            self.upright_total += 1
-            self.upright_measurable += s["upright"] is not None
+            if not s.get("excluded"):
+                self.upright_total += 1
+                self.upright_measurable += s.get("upright") is not None
         b = self.sync_bins[int(t // self.bin_s)]
         b["visible"].append(len(states))
         for s in states:
-            if s["head_changed"]:
+            if s.get("head_changed"):
                 b["changed"].add(s["tid"])
 
     def flush(self) -> Dict:
         res = self.cls.result(self.min_group)
         ok = not res["insufficient"]
+        unknown = []
+        for key in PROB_KEYS:
+            r = self.prob[key].result(self.min_group, self.max_ci, self.z)
+            if r["unknown_pct"] is not None:
+                unknown.append(r["unknown_pct"])
+            if ok:
+                res[f"{key}_pct"] = r["pct"]
+                res[f"{key}_ci_low"], res[f"{key}_ci_high"] = r["ci_low"], r["ci_high"]
+            res.setdefault("uncertain", 0)
+            res["uncertain"] = int(res["uncertain"] or (r["uncertain"] if ok else 0))
         shares = []
         for b in self.sync_bins.values():
             vis = np.mean(b["visible"]) if b["visible"] else 0
@@ -109,6 +138,8 @@ class MinuteAggregator:
             "kpt_conf_mean": round(float(np.mean(self.conf)), 3) if self.conf else None,
             "missing_kpt_pct": round(100 * float(np.mean(self.missing)), 1) if self.missing else None,
             "upright_measurable_pct": round(100 * self.upright_measurable / self.upright_total, 1) if self.upright_total else None,
+            "unknown_pct": round(float(np.mean(unknown)), 1) if unknown else None,
+            "excluded_pct": round(100 * self.excluded / self.person_frames, 1) if self.person_frames else None,
             "latency_ms_mean": round(float(np.mean(self.latency)), 1) if self.latency else None,
             "latency_ms_p95": round(float(np.percentile(self.latency, 95)), 1) if self.latency else None,
             "sync_peak": round(min(max(shares), 1.0), 3) if ok and shares else None,

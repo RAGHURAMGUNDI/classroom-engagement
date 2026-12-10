@@ -1,4 +1,4 @@
-"""Local SQLite storage. Only sessions and per-minute class/zone aggregates.
+"""Local SQLite storage. Only sessions and class/zone/cell-level aggregates.
 
 There is deliberately no table for individual people, keypoints or images.
 """
@@ -9,7 +9,7 @@ import json
 import sqlite3
 import time
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -25,14 +25,6 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS minutes (
     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     minute INTEGER NOT NULL,
-    n_frames INTEGER,
-    people_mean REAL, people_max INTEGER, coverage_pct REAL,
-    kpt_conf_mean REAL, missing_kpt_pct REAL, upright_measurable_pct REAL,
-    insufficient INTEGER,
-    facing_front_pct REAL, head_up_pct REAL, looking_down_pct REAL, upright_pct REAL,
-    hand_raises INTEGER, movement REAL, sync_peak REAL, sync_events INTEGER,
-    fps REAL, latency_ms_mean REAL, latency_ms_p95 REAL,
-    cpu_pct REAL, mem_mb REAL, gpu_pct REAL,
     PRIMARY KEY (session_id, minute)
 );
 CREATE TABLE IF NOT EXISTS zone_minutes (
@@ -44,14 +36,61 @@ CREATE TABLE IF NOT EXISTS zone_minutes (
     hand_raises INTEGER, movement REAL,
     PRIMARY KEY (session_id, minute, zone)
 );
+CREATE TABLE IF NOT EXISTS response_events (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    event_type TEXT, indicator TEXT, n_events INTEGER,
+    delta REAL, ci_low REAL, ci_high REAL, p_value REAL, peak_latency_s REAL
+);
+CREATE TABLE IF NOT EXISTS change_points (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    indicator TEXT, t_s REAL, mean_before REAL, mean_after REAL, delta REAL, strength REAL
+);
+CREATE TABLE IF NOT EXISTS spatial_windows (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    window_start_s REAL, n_cells INTEGER, gini_head_up REAL, gini_hands REAL, front_back_gradient REAL
+);
+CREATE TABLE IF NOT EXISTS spatial_cells (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    window_start_s REAL, row INTEGER, col INTEGER,
+    people_mean REAL, head_up_pct REAL, hand_rate REAL, movement REAL
+);
+CREATE TABLE IF NOT EXISTS event_log (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    t_s REAL, event_type TEXT, source TEXT
+);
 """
 
-MINUTE_COLS = [
-    "n_frames", "people_mean", "people_max", "coverage_pct", "kpt_conf_mean", "missing_kpt_pct",
-    "upright_measurable_pct", "insufficient", "facing_front_pct", "head_up_pct", "looking_down_pct",
-    "upright_pct", "hand_raises", "movement", "sync_peak", "sync_events", "fps",
-    "latency_ms_mean", "latency_ms_p95", "cpu_pct", "mem_mb", "gpu_pct",
-]
+# Every per-minute column, in order. Added with ALTER TABLE if an older database lacks them.
+MINUTE_COLS: Dict[str, str] = {
+    # coverage and quality
+    "n_frames": "INTEGER", "people_mean": "REAL", "people_max": "INTEGER", "coverage_pct": "REAL",
+    "kpt_conf_mean": "REAL", "missing_kpt_pct": "REAL", "upright_measurable_pct": "REAL", "insufficient": "INTEGER",
+    # core indicators (+ F8 uncertainty)
+    "facing_front_pct": "REAL", "facing_front_ci_low": "REAL", "facing_front_ci_high": "REAL",
+    "head_up_pct": "REAL", "head_up_ci_low": "REAL", "head_up_ci_high": "REAL",
+    "looking_down_pct": "REAL", "looking_down_ci_low": "REAL", "looking_down_ci_high": "REAL",
+    "upright_pct": "REAL", "hand_raises": "INTEGER", "movement": "REAL",
+    "sync_peak": "REAL", "sync_events": "INTEGER",
+    "uncertain": "INTEGER", "unknown_pct": "REAL", "excluded_pct": "REAL",
+    # F1 context
+    "phase": "TEXT", "phase_source": "TEXT", "phase_confidence": "REAL", "phase_consistent_pct": "REAL",
+    # F2 occlusion / fusion
+    "occlusion_pct": "REAL", "multi_view_pct": "REAL", "cameras": "INTEGER",
+    # F3 synchrony
+    "sync_head_q": "REAL", "sync_motion_q": "REAL", "collective_transitions": "INTEGER", "sync_lag_back_s": "REAL",
+    # F4 teacher
+    "teacher_present_pct": "REAL", "teacher_moving_pct": "REAL", "teacher_events": "INTEGER",
+    # F5 actions
+    "act_hand_raise": "INTEGER", "act_stretch": "INTEGER", "act_stand_up": "INTEGER",
+    "act_writing": "INTEGER", "act_turn_to_peer": "INTEGER", "writing_pct": "REAL",
+    # F6 adaptive baseline
+    "head_up_threshold": "REAL", "z_head_up": "REAL", "z_facing_front": "REAL", "z_movement": "REAL",
+    # F9 sampling / resolution
+    "fps": "REAL", "sample_fps_avg": "REAL", "scale_avg": "REAL", "tiling_pct": "REAL",
+    "latency_ms_mean": "REAL", "latency_ms_p95": "REAL", "cpu_pct": "REAL", "mem_mb": "REAL", "gpu_pct": "REAL",
+    # F10 online change alerts (+1 up, -1 down, 0 none)
+    "cusum_head_up": "INTEGER", "cusum_facing_front": "INTEGER", "cusum_movement": "INTEGER",
+}
 ZONE_COLS = ["people_mean", "insufficient", "facing_front_pct", "head_up_pct", "looking_down_pct",
              "upright_pct", "hand_raises", "movement"]
 
@@ -61,13 +100,18 @@ def connect(db_path: Path) -> sqlite3.Connection:
     con = sqlite3.connect(str(db_path))
     con.execute("PRAGMA foreign_keys = ON")
     con.executescript(SCHEMA)
+    have = {r[1] for r in con.execute("PRAGMA table_info(minutes)")}
+    for col, typ in MINUTE_COLS.items():
+        if col not in have:
+            con.execute(f"ALTER TABLE minutes ADD COLUMN {col} {typ}")
+    con.commit()
     return con
 
 
 def start_session(con, label: str, source_kind: str, model: str, device: str, settings: Dict) -> int:
     cur = con.execute(
         "INSERT INTO sessions (label, source_kind, started_at, model, device, settings_json) VALUES (?,?,?,?,?,?)",
-        (label, source_kind, time.time(), model, device, json.dumps(settings)),
+        (label, source_kind, time.time(), model, device, json.dumps(settings, default=str)),
     )
     con.commit()
     return int(cur.lastrowid)
@@ -75,17 +119,26 @@ def start_session(con, label: str, source_kind: str, model: str, device: str, se
 
 def save_minute(con, session_id: int, minute: int, data: Dict) -> None:
     c = data["class"]
+    cols = list(MINUTE_COLS)
     con.execute(
-        f"INSERT OR REPLACE INTO minutes (session_id, minute, {', '.join(MINUTE_COLS)}) "
-        f"VALUES (?, ?, {', '.join('?' * len(MINUTE_COLS))})",
-        [session_id, minute] + [c.get(k) for k in MINUTE_COLS],
+        f"INSERT OR REPLACE INTO minutes (session_id, minute, {', '.join(cols)}) "
+        f"VALUES (?, ?, {', '.join('?' * len(cols))})",
+        [session_id, minute] + [c.get(k) for k in cols],
     )
-    for zone, z in data["zones"].items():
+    for zone, z in data.get("zones", {}).items():
         con.execute(
             f"INSERT OR REPLACE INTO zone_minutes (session_id, minute, zone, {', '.join(ZONE_COLS)}) "
             f"VALUES (?, ?, ?, {', '.join('?' * len(ZONE_COLS))})",
             [session_id, minute, zone] + [z.get(k) for k in ZONE_COLS],
         )
+    con.commit()
+
+
+def save_rows(con, table: str, session_id: int, rows: List[Dict]) -> None:
+    for r in rows:
+        keys = [k for k in r if k != "cells"]
+        con.execute(f"INSERT INTO {table} (session_id, {', '.join(keys)}) VALUES (?, {', '.join('?' * len(keys))})",
+                    [session_id] + [r[k] for k in keys])
     con.commit()
 
 

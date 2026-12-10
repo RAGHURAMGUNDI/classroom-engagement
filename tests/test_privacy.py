@@ -83,25 +83,31 @@ def test_localhost_still_allowed():
 def test_database_has_no_per_person_data(tmp_path):
     cfg = load_config(overrides={"model": {"backend": "synthetic"},
                                  "storage": {"database": str(tmp_path / "d.db")}})
-    run(cfg, frames=synthetic_source(2), source_kind="simulated", quiet=True)
+    run(cfg, frames=synthetic_source(2), source_kind="simulated", quiet=True)  # default simulator
     con = sqlite3.connect(tmp_path / "d.db")
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert tables <= {"sessions", "minutes", "zone_minutes", "sqlite_sequence"}
-    cols = {r[1] for t in ("minutes", "zone_minutes") for r in con.execute(f"PRAGMA table_info({t})")}
-    for bad in ("tid", "track", "person", "keypoint", "x", "y", "face", "image"):
+    allowed = {"sessions", "minutes", "zone_minutes", "response_events", "change_points", "spatial_windows",
+               "spatial_cells", "event_log", "baseline_profiles", "sqlite_sequence"}
+    assert tables <= allowed, tables - allowed
+    cols = {r[1] for t in tables - {"sqlite_sequence"} for r in con.execute(f"PRAGMA table_info({t})")}
+    for bad in ("tid", "track", "person", "keypoint", "x", "y", "face", "image", "name", "identity"):
         assert not any(bad == c or c.startswith(bad + "_") for c in cols), bad
     n = con.execute("SELECT COUNT(*) FROM minutes").fetchone()[0]
     assert n == 2  # one row per minute, not per person
+    # spatial cells are only stored for groups of at least min_group_size people
+    small = con.execute("SELECT COUNT(*) FROM spatial_cells WHERE people_mean < ?",
+                        (cfg["privacy"]["min_group_size"],)).fetchone()[0]
+    assert small == 0
 
 
 def test_small_groups_are_hidden():
     cfg = load_config()
     agg = MinuteAggregator(cfg)
-    state = {"tid": 0, "y": 500.0, "facing_front": True, "head_up": True, "looking_down": False,
-             "upright": None, "movement": 0.1, "hand_event": 0, "head_changed": False,
-             "conf": 0.9, "missing": 0.0}
+    state = {"tid": 0, "zone": "front", "facing_front": True, "head_up": True, "looking_down": False,
+             "upright": None, "p_head_up": 0.9, "p_facing": 0.9, "p_looking_down": 0.1, "movement": 0.1,
+             "hand_onset": 0, "head_changed": False, "conf": 0.9, "missing": 0.0}
     for t in range(60):
-        agg.add_frame(float(t), [dict(state, tid=i) for i in range(3)], 0, 720, 5.0)  # only 3 people
+        agg.add_frame(float(t), [dict(state, tid=i) for i in range(3)], 5.0)  # only 3 people
     res = agg.flush()["class"]
     assert res["insufficient"] == 1
     assert res["facing_front_pct"] is None and res["hand_raises"] is None

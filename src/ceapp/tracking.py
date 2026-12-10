@@ -1,7 +1,8 @@
 """Short-lived anonymous tracking.
 
-Why: to smooth posture over a few seconds and to count a hand raise once, we
-need to know that a body in this frame is the same body as a moment ago.
+Why: to smooth posture over a few seconds, recognise short actions and count a
+hand raise once, we need to know that a body in this frame is the same body as
+a moment ago.
 
 Privacy: track IDs are plain counters, based only on position. They are never
 saved, never linked to faces or names, and are forgotten a couple of seconds
@@ -26,10 +27,11 @@ class Track:
     last_t: float
     history: Deque[Tuple[float, Optional[bool], Optional[bool], Optional[bool]]] = field(default_factory=deque)
     head_hist: Deque[Tuple[float, Optional[bool]]] = field(default_factory=deque)
+    window: Deque[Tuple[float, PersonFeatures]] = field(default_factory=deque)  # for action recognition
     stable_head: Optional[bool] = None
-    raise_since: Optional[float] = None
-    lowered_since: Optional[float] = None
-    raise_counted: bool = False
+    pitch_obs: List[float] = field(default_factory=list)  # personal reference (accessibility)
+    action_state: Dict[str, bool] = field(default_factory=dict)
+    action_since: Dict[str, float] = field(default_factory=dict)
 
 
 class Tracker:
@@ -38,21 +40,36 @@ class Tracker:
         self.timeout = f["track_timeout_s"]
         self.max_jump = f["track_max_jump"]
         self.window = f["smoothing_window_s"]
-        self.raise_s = f["hand_raise_seconds"]
+        self.action_window = cfg.get("actions", {}).get("window_s", 3.0)
+        # Vertical moves count less: standing up moves the shoulders up ~1.6
+        # shoulder-widths, and in room coordinates it shifts the estimated depth.
+        self.vertical_weight = f.get("track_vertical_weight", 0.4)
+        # Apparent body size must stay similar: someone standing up should not be
+        # matched to the (smaller-looking) person sitting behind them.
+        self.size_weight = f.get("track_size_weight", 6.0)
         self.tracks: Dict[int, Track] = {}
         self._next = 0
 
-    def update(self, people: List[PersonFeatures], t: float) -> List[Tuple[Track, Optional[PersonFeatures]]]:
-        """Match people to existing tracks. Returns (track, previous features) pairs."""
-        # Drop tracks not seen recently.
+    def update(self, people: List[PersonFeatures], t: float):
+        """Match people to tracks. Returns a list of (track, previous features, dt)."""
         for tid in [k for k, tr in self.tracks.items() if t - tr.last_t > self.timeout]:
             del self.tracks[tid]
 
-        # Greedy nearest match, distance measured in shoulder-widths.
         pairs = []
         for i, p in enumerate(people):
             for tid, tr in self.tracks.items():
-                d = np.linalg.norm(p.center - tr.last.center) / max(p.shoulder_width, 1.0)
+                if p.cam == tr.last.cam:
+                    # Same camera: image positions are the most stable (standing up shifts
+                    # the estimated floor position in room coordinates).
+                    diff, scale = p.center - tr.last.center, p.shoulder_width
+                elif p.room is not None and tr.last.room is not None:
+                    diff, scale = p.room - tr.last.room, p.track_scale  # different camera: room coordinates
+                else:
+                    continue
+                d = float(np.hypot(diff[0], diff[1] * self.vertical_weight)) / max(scale, 1e-6)
+                if p.cam == tr.last.cam:
+                    size_change = abs(np.log(max(p.shoulder_width, 1e-6) / max(tr.last.shoulder_width, 1e-6)))
+                    d += self.size_weight * max(0.0, size_change - 0.12)  # ignore normal jitter (~10%)
                 if d <= self.max_jump:
                     pairs.append((d, i, tid))
         pairs.sort()
@@ -78,6 +95,11 @@ class Tracker:
             tr.history.append((t, p.facing_front, p.head_up, p.upright))
             while tr.history and t - tr.history[0][0] > self.window:
                 tr.history.popleft()
+            tr.window.append((t, p))
+            while tr.window and t - tr.window[0][0] > self.action_window:
+                tr.window.popleft()
+            if p.pitch is not None and len(tr.pitch_obs) < 2000:
+                tr.pitch_obs.append(p.pitch)
         return out
 
     @staticmethod
@@ -100,22 +122,6 @@ class Tracker:
         changed = tr.stable_head is not None and state != tr.stable_head
         tr.stable_head = state
         return changed
-
-    def hand_raise_event(self, tr: Track, t: float) -> bool:
-        """Count a hand raise once it has lasted hand_raise_seconds."""
-        if tr.last.hand_raised:
-            tr.lowered_since = None
-            if tr.raise_since is None:
-                tr.raise_since = t
-            if not tr.raise_counted and t - tr.raise_since >= self.raise_s:
-                tr.raise_counted = True
-                return True
-        else:
-            if tr.lowered_since is None:
-                tr.lowered_since = t
-            if t - tr.lowered_since >= 1.0:   # re-arm after the hand is down for 1 s
-                tr.raise_since, tr.raise_counted = None, False
-        return False
 
     def reset(self) -> None:
         self.tracks.clear()

@@ -11,6 +11,28 @@ the instructor.
 > These are **observable behaviour indicators**, not measures of attention, interest or learning. They have not yet
 > been validated against human observers. Validation is the next research step.
 
+## Research features (EduSense-inspired)
+
+| # | Feature | What it adds |
+|---|---|---|
+| F1 | Context-aware recognition | Lecture phase per minute (schedule or inferred) and "phase-consistent posture" |
+| F2 | Occlusion-aware multi-camera fusion | Occlusion estimate per person; calibrated cameras merged so each person counts once |
+| F3 | Collective synchronisation | Group synchrony index Q, collective transitions, front-to-back lag |
+| F4 | Teacher–student response mapping | Class change after teacher gestures/walks/slide changes, with permutation test |
+| F5 | Temporal skeleton actions | Hand raise vs stretch, stand up, writing, turn to peer from 3 s skeleton windows |
+| F6 | Adaptive baseline | Per-zone head threshold calibrated to the camera; z-scores vs the class's own level; course baseline |
+| F7 | Spatial participation inequality | Grid cells (≥ 5 people), Gini coefficient, front-to-back gradient |
+| F8 | Accessibility & uncertainty | 95% intervals, "uncertain" flags, unknown ≠ no, personal head reference, excluded regions |
+| F9 | Dynamic resolution & sampling | Analysis rate and frame scale adapt to hardware and class activity; tiled detection |
+| F10 | Change-point detection | PELT on 10 s bins at session end; live CUSUM alerts |
+
+Methods, settings and limits: [docs/research_features.md](docs/research_features.md).
+Each feature has its own tests (`tests/test_fNN_*.py`) and validation scenario:
+`python validate_research_features.py` → [docs/validation_report.md](docs/validation_report.md)
+(simulated data with known answers; real-data validation is still needed).
+
+Try them all on a simulated class: `python process_video.py --demo --demo-cameras 2`
+
 ## Privacy rules built into the code
 
 | Rule | How it is enforced |
@@ -19,8 +41,8 @@ the instructor.
 | No internet at runtime | `privacy.block_network: true` blocks every outgoing connection from the program (`src/ceapp/privacy.py`). Model files are downloaded once, during setup. |
 | No video or images saved | Frames are processed in memory and dropped. A test (`tests/test_privacy.py`) checks that no image/video file is created. |
 | No faces, no identity | No face detection, recognition or emotion. Temporary track numbers last a few seconds and are never saved. |
-| Only class-level numbers stored | SQLite holds sessions + per-minute class and zone averages. There is no table for individual people. |
-| Small groups hidden | Any minute or zone with fewer than `min_group_size` (default 5) people shows "insufficient data". |
+| Only class-level numbers stored | SQLite holds sessions, per-minute class and zone averages, and research summaries (phase, synchrony, responses, change points, grid cells). There is no table for individual people. |
+| Small groups hidden | Any minute, zone or spatial cell with fewer than `min_group_size` (default 5) people is not shown or stored. |
 | Dashboard local only | Bound to `127.0.0.1`; Streamlit telemetry switched off. |
 | Retention | Sessions older than `retention_days` (default 90) are deleted automatically; any session can be deleted in the dashboard. |
 
@@ -105,7 +127,10 @@ SQLite (outputs/classroom.db)  ──►  local dashboard (127.0.0.1)
 | `process_video.py` | Analyse a video, webcam or stream; `--demo` for simulated data |
 | `check_setup.py` | Stage-1 check on a single image |
 | `download_models.py` | One-time model download |
-| `tests/` | Feature rules and privacy checks (`python -m pytest -q`) |
+| `src/ceapp/research/` | The ten research features (F1–F10), one module each |
+| `src/ceapp/simulate.py` | Simulated classroom for tests, validation and demos (never real data) |
+| `validate_research_features.py` | Per-feature validation with known answers → `docs/validation_report.md` |
+| `tests/` | Feature rules, privacy checks and one test file per research feature (`python -m pytest -q`) |
 | `docs/` | Privacy, indicators, GPU server, licences |
 
 ## Choosing a model preset
@@ -120,8 +145,9 @@ Speed on your Mac is not known yet. Measure it with a sample video and check the
 
 ## Status and known limits
 
-- Tested here with simulated keypoints only. The real pose model could not be downloaded in the build environment,
-  so the first real run on your Mac is the true Stage-1 test.
+- Tested here with simulated keypoints only (55 tests and 24 validation checks, all on simulated data). The real
+  pose model could not be downloaded in the build environment, so the first real run on your Mac is the true
+  Stage-1 test.
 - Thresholds in `config.yaml` are starting guesses. They depend on camera height and angle and must be calibrated.
 - "Facing the front" assumes the camera sits near the board.
 - Zones (front/middle/back) are split by image height and need adjusting per room.

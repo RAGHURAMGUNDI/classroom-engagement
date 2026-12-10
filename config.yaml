@@ -57,6 +57,10 @@ features:
   track_timeout_s: 2.0
   # Max movement between frames (in shoulder-widths) to link the same person.
   track_max_jump: 0.8
+  # Vertical movement counts this much (standing up moves shoulders up a lot).
+  track_vertical_weight: 0.4
+  # Penalty for a change in apparent body size between frames (same camera).
+  track_size_weight: 6.0
   # Synchrony: time bin, and the share of students that must change head
   # direction within one bin to count as a "together" moment.
   sync_bin_s: 3
@@ -70,3 +74,119 @@ zones:
 
 storage:
   database: "outputs/classroom.db"
+
+# ===========================================================================
+# Research features (see docs/research_features.md). All class-level, offline.
+# ===========================================================================
+
+# F2: several cameras. Leave empty to use source.input only.
+# Each camera: input, role ("front" judges posture; "aux" adds coverage only),
+# and room_points: 4+ floor points in the image (pixels) and in the room (metres,
+# x across the room, y = distance from the board).
+cameras: []
+#  - input: "data/front.mp4"
+#    role: front
+#    room_points: {image: [[100,700],[1180,700],[900,260],[380,260]], room: [[1,1.5],[9,1.5],[9,9],[1,9]]}
+#  - input: "data/side.mp4"
+#    role: aux
+#    room_points: {image: [...], room: [...]}
+
+room:
+  room_points: null        # calibration for a single camera (same format as above)
+  fusion_radius_m: 0.45    # views closer than this from different cameras = same person
+  front_until_m: null      # zones by distance from the board when calibrated
+  middle_until_m: null
+  width_m: null            # room size, for the spatial grid when calibrated
+  depth_m: null
+
+# F1: lecture phase. Give a schedule (CSV start_s,end_s,phase) or let it be inferred.
+context:
+  schedule_csv: null
+  infer: true
+  work_down_pct: 50        # inferred "individual_work" when looking down > this
+  discussion_face_pct: 55  # "discussion" when facing front < this and movement is high
+  discussion_move: 0.15
+  qa_hands: 3              # "qa" when hand raises per minute >= this
+  lecture_up_pct: 60
+  lecture_face_pct: 60
+
+# F3: synchrony
+synchrony:
+  min_presence: 0.8        # student must be tracked for 80% of the minute to count
+  transition_window_s: 6
+  transition_delta: 0.2    # class head-up share change that counts as a collective transition
+  max_lag_s: 10
+
+# F4: teacher-student response mapping
+teacher:
+  region: null             # [x0, y0, x1, y1] (0..1) of camera `camera` where the teacher stands
+  camera: 0
+  events_csv: null         # optional log: time_s,event (e.g. slide_change, question)
+  gesture_seconds: 0.5
+  walk_speed: 0.6          # shoulder-widths per second
+response:
+  pre_s: 10
+  post_s: 20
+  lag_s: 2
+  n_null: 200              # random time points for the permutation test
+  min_events: 3
+
+# F5: temporal action recognition
+actions:
+  window_s: 3.0
+  stand_rise: 0.8
+  writing_motion_min: 0.03
+  writing_motion_max: 0.8
+  turn_yaw: 0.3
+  turn_seconds: 2.0
+  refractory_s: 5.0        # the same action is not counted again within this many seconds
+  model_onnx: null         # optional trained skeleton model (same labels)
+
+# F6: adaptive baseline
+baseline:
+  adaptive_threshold: true
+  calibration_minutes: 3
+  threshold_bounds: [0.2, 0.8]
+  ewma_alpha: 0.2
+  context_key: null        # e.g. "EE101-LH101" to compare with the course's usual pattern
+
+# F7: spatial participation
+spatial:
+  rows: 3
+  cols: 2
+  window_minutes: 5
+
+# F8: uncertainty and accessibility
+uncertainty:
+  confidence_level: 0.95
+  max_ci_width: 40         # percentage points; wider = minute flagged uncertain
+accessibility:
+  exclude_regions: []      # [[x0,y0,x1,y1], ...] (0..1, camera 0) or [cam,x0,y0,x1,y1]
+  personal_reference: true
+  personal_min_obs: 20
+  personal_margin: 0.15
+  personal_floor: 0.1
+
+# F9: dynamic sampling and resolution
+sampling:
+  adaptive: true
+  min_fps: 1
+  max_fps: 6
+  latency_budget_ms: 400
+  activity_boost: 0.15
+resolution:
+  adaptive: true
+  scales: [0.5, 0.75, 1.0]
+  small_person_px: 40
+  tiling: true
+
+# F10: change points
+changepoint:
+  bin_s: 10
+  penalty_beta: 3.0
+  min_segment_bins: 6        # a new level must last >= 1 minute
+  min_strength: 3.0          # shift of at least 3 noise SDs
+  min_delta_pct: 8           # and at least 8 percentage points (shares)
+  min_delta_movement: 0.03
+  cusum_k: 0.5
+  cusum_h: 5.0

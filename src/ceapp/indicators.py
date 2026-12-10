@@ -54,6 +54,45 @@ INDICATORS = {
     },
 }
 
+# Research features (F1-F10). Shown in "What the numbers mean".
+INDICATORS.update({
+    "phase_consistent_pct": {
+        "label": "Phase-consistent posture (F1)",
+        "unit": "% of students",
+        "how": "Share of students whose posture fits the current lecture phase: lecture = head up and facing the "
+               "board; individual work = head down; discussion = turned to peers; Q&A = head up. Phase comes from the "
+               "instructor's schedule or is inferred from class-level signals.",
+        "not": "An inferred phase is a guess. Low consistency can mean the phase was misread, not that students drifted.",
+    },
+    "occlusion_pct": {
+        "label": "Occlusion (F2)",
+        "unit": "% of upper body hidden, on average",
+        "how": "How much of each person's upper-body box is covered by someone nearer the camera. With several "
+               "calibrated cameras, the least-hidden view of each person is used.",
+        "not": "High occlusion lowers data quality; it says nothing about the hidden students.",
+    },
+    "sync_head_q": {
+        "label": "Group synchrony Q (F3)",
+        "unit": "0 to 1",
+        "how": "Variance-ratio synchrony index on each student's head-up probability over the minute, "
+               "for students tracked through most of it. 1 = everyone changes together.",
+        "not": "Shared reactions can come from anything (a noise, a joke, a slide). Q does not say they were helpful.",
+    },
+    "writing_pct": {
+        "label": "Writing-like activity (F5)",
+        "unit": "% of student-frames",
+        "how": "3-second windows with head down most of the time, a wrist near the desk, and small steady wrist motion.",
+        "not": "Typing, drawing and fidgeting with a pen can look the same.",
+    },
+    "z_head_up": {
+        "label": "Head up vs recent level (F6)",
+        "unit": "z-score",
+        "how": "Exponentially weighted baseline of this class during this session; values beyond +/-3 are unusual "
+               "for this class right now.",
+        "not": "An unusual minute is not necessarily a bad one.",
+    },
+})
+
 QUALITY = {
     "people_mean": "Average number of people with usable upper-body points per analysed frame.",
     "coverage_pct": "People detected compared with expected_students in config (blank if not set).",
@@ -62,4 +101,11 @@ QUALITY = {
     "upright_measurable_pct": "Share of people whose hips were visible, so posture could be measured.",
     "fps": "Frames analysed per second of processing time.",
     "latency_ms_p95": "Pose model time per frame; 95% of frames were faster than this.",
+    "occlusion_pct": "Average share of each person's upper body hidden by someone nearer the camera (F2).",
+    "multi_view_pct": "Share of people seen by two or more cameras (F2).",
+    "unknown_pct": "Share of person-frames where a posture could not be judged because body parts were hidden (F8).",
+    "uncertain": "1 = the 95% interval was too wide or too few people were visible (F8).",
+    "sample_fps_avg": "Analysis rate chosen by the adaptive sampler (F9).",
+    "scale_avg": "Frame scale used for pose estimation (1 = full size) (F9).",
+    "tiling_pct": "Share of frames where the person detector ran on tiles to find small people (F9).",
 }

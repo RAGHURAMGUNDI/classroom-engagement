@@ -13,7 +13,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from ceapp.config import load_config  # noqa: E402
+from ceapp.config import merge  # noqa: E402
 from ceapp.pipeline import run, synthetic_source  # noqa: E402
+from ceapp.simulate import demo_setup  # noqa: E402
 
 
 def main():
@@ -27,6 +29,7 @@ def main():
     ap.add_argument("--max-minutes", type=float)
     ap.add_argument("--preview", action="store_true", help="show a live window (never saved)")
     ap.add_argument("--demo", action="store_true", help="simulated 45-minute class for trying the dashboard")
+    ap.add_argument("--demo-cameras", type=int, default=1, choices=[1, 2], help="simulated cameras (2 = fusion)")
     args = ap.parse_args()
 
     over = {"source": {}, "model": {}}
@@ -44,11 +47,13 @@ def main():
         over["model"]["device"] = args.device
 
     if args.demo:
-        over["model"]["backend"] = "synthetic"
-        over["source"]["label"] = args.label or "DEMO - simulated class (not real data)"
-        cfg = load_config(args.config, over)
         minutes = args.max_minutes or 45
-        sid = run(cfg, frames=synthetic_source(minutes, cfg["source"]["process_fps"]), source_kind="simulated")
+        demo_over, sim = demo_setup(minutes, args.demo_cameras)
+        if args.label:
+            demo_over["source"]["label"] = args.label
+        cfg = load_config(args.config, merge(over, demo_over))
+        frames = synthetic_source(minutes, fps=cfg["sampling"]["max_fps"], cameras=args.demo_cameras)
+        sid = run(cfg, frames=frames, source_kind="simulated", sim=sim)
     else:
         cfg = load_config(args.config, over)
         sid = run(cfg, preview=args.preview)
