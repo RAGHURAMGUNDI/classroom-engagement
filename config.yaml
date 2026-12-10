@@ -1,0 +1,72 @@
+# ---------------------------------------------------------------------------
+# Classroom behaviour indicators: all settings in one place.
+# Change values here, not in the code. Every threshold below is a starting
+# guess that must be checked against real (approved) footage and human ratings.
+# ---------------------------------------------------------------------------
+
+source:
+  # A video file path, a webcam number (0 = built-in camera), or rtsp://...
+  input: "data/sample.mp4"
+  # Name shown in the dashboard. Only this label is stored, never the file path.
+  label: "Sample video"
+  # How many frames per second to analyse. Per-minute results do not need
+  # every frame, and fewer frames = faster on a laptop.
+  process_fps: 2
+  # Stop after this many minutes (null = run until the video ends / Ctrl+C).
+  max_minutes: null
+
+model:
+  # "rtmlib" = real pose model (RTMPose / RTMO, runs locally via ONNX Runtime)
+  # "synthetic" = simulated students, only for testing and demos
+  backend: "rtmlib"
+  # lightweight = fastest, for laptops
+  # balanced    = better accuracy, recommended on the GPU server
+  # crowded     = one-stage RTMO model, better when many people overlap
+  preset: "lightweight"
+  # cpu | cuda (NVIDIA GPU server) | mps (Apple Silicon, experimental)
+  device: "cpu"
+  models_dir: "models"
+
+privacy:
+  # Block all outgoing internet connections from this program while it runs.
+  block_network: true
+  # Hide any number based on fewer people than this (class and each zone).
+  min_group_size: 5
+  # Students expected in the room (optional). Used only to show coverage %.
+  expected_students: null
+  # Delete sessions older than this many days when the program starts.
+  retention_days: 90
+
+features:
+  # Ignore body points the model is less sure about than this.
+  keypoint_conf: 0.4
+  # Head counts as "up" when the nose is at least this many shoulder-widths
+  # above the shoulder line. Needs calibration for each camera angle.
+  head_up_ratio: 0.45
+  # Facing the camera/board when the nose is within this share of the
+  # ear-to-ear (or shoulder) width from the middle.
+  facing_yaw_max: 0.25
+  # Upright when the shoulder-to-hip line is within this many degrees of
+  # vertical. Only measured when hips are visible.
+  upright_max_tilt_deg: 20
+  # A hand must stay raised this long to count as one hand raise.
+  hand_raise_seconds: 1.0
+  # Seconds over which each person's posture is smoothed.
+  smoothing_window_s: 10
+  # Forget a temporary track after this many seconds unseen.
+  track_timeout_s: 2.0
+  # Max movement between frames (in shoulder-widths) to link the same person.
+  track_max_jump: 0.8
+  # Synchrony: time bin, and the share of students that must change head
+  # direction within one bin to count as a "together" moment.
+  sync_bin_s: 3
+  sync_event_share: 0.4
+
+zones:
+  # Split by height in the image (0 = top, 1 = bottom). With the camera at the
+  # front looking at students, back rows appear near the top of the frame.
+  back_until: 0.40
+  middle_until: 0.70
+
+storage:
+  database: "outputs/classroom.db"

@@ -1,0 +1,16 @@
+# Python 3.11 or 3.12. Versions pinned so everyone on the team gets the same setup.
+# Licences: see docs/licences.md (all permissive: Apache-2.0, BSD, MIT).
+numpy==2.5.3
+opencv-python==5.0.0.93
+opencv-contrib-python==5.0.0.93
+onnxruntime==1.29.0; sys_platform != "darwin" or platform_machine != "x86_64"
+onnxruntime==1.23.2; sys_platform == "darwin" and platform_machine == "x86_64"
+rtmlib==0.0.16
+PyYAML==6.0.3
+psutil==7.2.2
+pandas==3.0.5
+streamlit==1.68.0
+altair==6.4.0
+pytest==9.1.1
+# On the NVIDIA GPU server, replace onnxruntime with onnxruntime-gpu (same version)
+# matching the server's CUDA version. See docs/gpu_server.md.

@@ -1,0 +1,27 @@
+# Never commit data, video, results or model files
+data/*
+!data/README.md
+outputs/*
+!outputs/.gitkeep
+models/*
+!models/README.md
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.jpg
+*.jpeg
+*.png
+*.db
+*.db-journal
+*.onnx
+*.zip
+*.csv
+
+# Python / tools
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+.env
