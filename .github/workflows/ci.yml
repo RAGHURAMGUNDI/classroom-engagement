@@ -27,7 +27,7 @@ jobs:
         include:
           - { os: ubuntu-24.04, python: "3.12" }
           - { os: ubuntu-24.04, python: "3.13" }
-          - { os: macos-14, python: "3.12" }      # Apple Silicon (arm64)
+          - { os: macos-latest, python: "3.12" }  # Apple Silicon (arm64); macos-14 image is retired
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -93,7 +93,7 @@ jobs:
 
   real-models-apple-silicon:
     if: github.event_name == 'workflow_dispatch' && inputs.real_models
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -105,7 +105,7 @@ jobs:
         run: python verify_pose_backend.py --all
       - uses: actions/upload-artifact@v4
         with:
-          name: pose-check-macos-14
+          name: pose-check-macos-arm64
           path: |
             outputs/pose_check.json
             models/CHECKSUMS.json
