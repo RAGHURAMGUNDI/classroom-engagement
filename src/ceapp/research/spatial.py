@@ -101,20 +101,25 @@ class SpatialCollector:
         self.frames += 1
         minute = int(t // 60)
         self.minute_frames[minute] += 1
+        per_cell: Dict[tuple, List[Dict]] = defaultdict(list)
         for s in states:
-            if s.get("excluded"):
-                continue
-            key = self.cell_of(s)
+            if not s.get("excluded"):
+                per_cell[self.cell_of(s)].append(s)
+        for key, members in per_cell.items():
             c = self.cells[key]
-            c["pf"] += 1
-            self.minute_people[key][minute] += 1
-            if s.get("p_head_up") is not None:
-                c["up"] += s["p_head_up"]
-                c["up_n"] += 1
-            c["hands"] += int(s.get("hand_onset", 0))
-            if s.get("movement") is not None:
-                c["move"] += s["movement"]
-                c["move_n"] += 1
+            c["pf"] += len(members)
+            self.minute_people[key][minute] += len(members)
+            c["hands"] += sum(int(s.get("hand_onset", 0)) for s in members)
+            # R1-01: a cell's behaviour values use only frames where >= k students in that cell
+            # had a valid measurement of that indicator
+            ups = [s["p_head_up"] for s in members if s.get("p_head_up") is not None]
+            if len(ups) >= self.min_group:
+                c["up"] += float(np.sum(ups))
+                c["up_n"] += len(ups)
+            mv = [s["movement"] for s in members if s.get("movement") is not None]
+            if len(mv) >= self.min_group:
+                c["move"] += float(np.sum(mv))
+                c["move_n"] += len(mv)
         return done
 
     def _min_minute_people(self, key) -> float:

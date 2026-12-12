@@ -40,3 +40,36 @@ def test_cusum_alarm_on_shift():
     alarms = [c.update(v) for v in rng.normal(70, 2, 10)]
     alarms += [c.update(v) for v in rng.normal(55, 2, 5)]
     assert -1 in alarms and 1 not in alarms
+
+
+def test_hidden_gap_is_not_bridged():
+    """Review R1-02: a level difference across a hidden stretch must not become a change point,
+    and runs are analysed separately."""
+    import numpy as np
+    from ceapp.research.changepoint import contiguous_runs, detect_changes
+    rng = np.random.default_rng(0)
+    t = list(range(200))
+    v = [0.7 + rng.normal(0, 0.01) for _ in range(80)] + [None] * 40 + \
+        [0.4 + rng.normal(0, 0.01) for _ in range(80)]
+    assert detect_changes(t, v, min_delta=0.05) == []           # the 0.3 shift sits in the gap
+    runs = contiguous_runs(np.array(t, float), np.array([x is not None for x in v]))
+    assert [len(r) for r in runs] == [80, 80]
+    v2 = v[:]
+    for i in range(40, 80):
+        v2[i] = 0.5 + rng.normal(0, 0.01)                      # a real change inside the first run
+    cps = detect_changes(t, v2, min_delta=0.05)
+    assert len(cps) == 1 and abs(cps[0]["t_s"] - 40) <= 2
+
+
+def test_autocorrelated_noise_false_alarm_rate():
+    """AR(1) rho = 0.8: false changes per 45-min series must stay low (was 0.86 before round 3)."""
+    import numpy as np
+    from ceapp.research.changepoint import detect_changes
+    rng = np.random.default_rng(3)
+    fp = 0
+    for _ in range(60):
+        e = np.zeros(270)
+        for i in range(1, 270):
+            e[i] = 0.8 * e[i - 1] + rng.normal(0, 0.03)
+        fp += len(detect_changes(list(range(270)), list(0.7 + e), min_delta=0.08))
+    assert fp / 60 < 0.35

@@ -87,37 +87,63 @@ def pelt(x: np.ndarray, penalty: float, min_size: int = 3) -> List[int]:
     return sorted(set(cps))
 
 
-def detect_changes(times: List[float], values: List[Optional[float]], beta: float = 3.0,
-                   min_size: int = 6, min_strength: float = 3.0, min_delta: float = 0.0) -> List[Dict]:
-    """Return change points with before/after means and strength (shift / noise SD).
+def contiguous_runs(t: np.ndarray, ok: np.ndarray, max_gap_factor: float = 1.5) -> List[np.ndarray]:
+    """Index arrays of contiguous observed stretches. A run ends at a missing value (e.g. a
+    minute hidden for privacy) or where the time step jumps (> max_gap_factor x the usual step).
+    Change points are searched inside runs only: hidden stretches are never bridged (R1-02)."""
+    idx = np.flatnonzero(ok)
+    if len(idx) == 0:
+        return []
+    steps = np.diff(t[idx])
+    usual = float(np.median(np.diff(t))) if len(t) > 1 else 1.0
+    runs, start = [], 0
+    for i in range(1, len(idx)):
+        if idx[i] != idx[i - 1] + 1 or steps[i - 1] > max_gap_factor * usual:
+            runs.append(idx[start:i])
+            start = i
+    runs.append(idx[start:])
+    return runs
 
-    Changes weaker than min_strength (in noise SDs) or smaller than min_delta
-    (in the indicator's own units) are dropped, so only sustained, sizeable
-    shifts are reported. Neighbouring segments are re-measured after dropping.
+
+def detect_changes(times: List[float], values: List[Optional[float]], beta: float = 3.0,
+                   min_size: int = 6, min_strength: float = 2.5, min_delta: float = 0.0) -> List[Dict]:
+    """Return change points with before/after means and strength.
+
+    - Searched separately inside each contiguous observed run (gaps are not bridged).
+    - Noise: SD and lag-1 autocorrelation around a running median, pooled over runs; the PELT
+      penalty and the strength use the LONG-RUN SD sigma * sqrt((1 + rho) / (1 - rho)), so
+      slow wandering of autocorrelated series is not mistaken for a change.
+    - Changes weaker than min_strength (long-run SDs) or smaller than min_delta are dropped,
+      then neighbouring segments are re-measured.
     """
     t = np.asarray(times, float)
     v = np.asarray([np.nan if x is None else x for x in values], float)
-    ok = ~np.isnan(v)
-    t, v = t[ok], v[ok]
-    if len(v) < 2 * min_size:
+    runs = [r for r in contiguous_runs(t, ~np.isnan(v)) if len(r) >= 2 * min_size]
+    if not runs:
         return []
-    sigma, rho = noise_model(v, 2 * min_size + 1)
-    # long-run variance factor (1 + rho) / (1 - rho) for AR(1)-like noise
-    lr = (1 + rho) / (1 - rho)
-    cps = pelt(v, beta * lr * sigma * sigma * math.log(len(v)), min_size)
-    while True:  # drop the weakest change below the bar, then re-measure, until all pass
-        bounds = [0] + cps + [len(v)]
-        stats = []
-        for i, cp in enumerate(cps):
-            before, after = v[bounds[i]:cp], v[cp:bounds[i + 2]]
-            delta = float(after.mean() - before.mean())
-            stats.append((abs(delta) / sigma, abs(delta), cp, before.mean(), after.mean(), delta))
-        weak = [s for s in stats if s[0] < min_strength or s[1] < min_delta]
-        if not weak:
-            break
-        cps.remove(min(weak)[2])
-    return [{"t_s": float(t[cp]), "mean_before": float(b), "mean_after": float(a), "delta": d, "strength": st}
-            for st, _, cp, b, a, d in stats]
+    noise = [noise_model(v[r], 2 * min_size + 1) for r in runs]
+    w = np.array([len(r) for r in runs], float)
+    sigma = float(np.sqrt(np.sum(w * np.array([n[0] for n in noise]) ** 2) / w.sum()))
+    rho = float(np.sum(w * np.array([n[1] for n in noise])) / w.sum())
+    lr_sd = sigma * math.sqrt((1 + rho) / (1 - rho))
+    out = []
+    for r in runs:
+        vr, tr = v[r], t[r]
+        cps = pelt(vr, beta * lr_sd * lr_sd * math.log(len(vr)), min_size)
+        while True:
+            bounds = [0] + cps + [len(vr)]
+            stats = []
+            for i, cp in enumerate(cps):
+                before, after = vr[bounds[i]:cp], vr[cp:bounds[i + 2]]
+                delta = float(after.mean() - before.mean())
+                stats.append((abs(delta) / lr_sd, abs(delta), cp, before.mean(), after.mean(), delta))
+            weak = [x for x in stats if x[0] < min_strength or x[1] < min_delta]
+            if not weak:
+                break
+            cps.remove(min(weak)[2])
+        out += [{"t_s": float(tr[cp]), "mean_before": float(bm), "mean_after": float(am), "delta": d,
+                 "strength": st} for st, _, cp, bm, am, d in stats]
+    return out
 
 
 class Cusum:

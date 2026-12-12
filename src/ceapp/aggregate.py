@@ -32,44 +32,75 @@ def zone_of(y_norm: float, cfg: Dict, room=None) -> str:
 
 
 class _ZoneShares:
-    def __init__(self):
-        self.sums = defaultdict(float)
-        self.n = defaultdict(float)
+    """Per-indicator, contributor-aware shares for one group (class or zone).
+
+    Review R1-01 / R1-07. For each indicator j and frame f, n_jf = number of students
+    (not accessibility-excluded) with a VALID measurement of j in that frame. A frame
+    counts for j only if n_jf >= k. The minute value is the person-observation-weighted
+    ratio over those frames,
+
+        share_j = sum_f sum_i p_ijf / sum_f n_jf          (same estimand as the class interval),
+
+    and it is published only if at least `min_valid_share` of the minute's frames were
+    valid for j. So no published number is ever computed from fewer than k measured
+    students, whatever the number of visible people.
+    """
+
+    def __init__(self, k: int = 5, min_valid_share: float = 0.5):
+        self.k, self.min_valid_share = k, min_valid_share
+        self.sum = defaultdict(float)       # sum of probabilities / values over valid frames
+        self.cnt = defaultdict(int)         # person-observations over valid frames
+        self.vframes = defaultdict(int)     # valid frames per indicator
+        self.frames = 0
         self.people = []
         self.posture_people = []
         self.hands = 0
-        self.move_sum, self.move_n = 0.0, 0
+        self.hand_frames = 0
+
+    def _add(self, key: str, vals: List[float]):
+        if len(vals) >= self.k:
+            self.sum[key] += float(np.sum(vals))
+            self.cnt[key] += len(vals)
+            self.vframes[key] += 1
 
     def add_frame(self, states: List[Dict]):
+        self.frames += 1
         self.people.append(len(states))
         posture = [s for s in states if not s.get("excluded")]
         self.posture_people.append(len(posture))
         for key, pk in PROB_KEYS.items():
-            vals = [s[pk] for s in posture if s.get(pk) is not None]
-            if vals:
-                self.sums[key] += float(np.mean(vals))
-                self.n[key] += 1
-        ups = [s["upright"] for s in posture if s.get("upright") is not None]
-        if ups:
-            self.sums["upright"] += sum(ups) / len(ups)
-            self.n["upright"] += 1
+            self._add(key, [s[pk] for s in posture if s.get(pk) is not None])
+        self._add("upright", [float(s["upright"]) for s in posture if s.get("upright") is not None])
+        self._add("movement", [s["movement"] for s in posture if s.get("movement") is not None])
         # Accessibility-excluded people count only towards presence, never behaviour.
-        self.hands += sum(int(s.get("hand_onset", 0)) for s in posture)
-        mv = [s["movement"] for s in posture if s.get("movement") is not None]
-        self.move_sum += sum(mv)
-        self.move_n += len(mv)
+        armed = [s for s in posture if s.get("hand_onset") is not None]
+        if len(armed) >= self.k:
+            self.hands += sum(int(s["hand_onset"]) for s in armed)
+            self.hand_frames += 1
+
+    def indicator_n(self, key: str) -> Optional[float]:
+        """Mean number of measured contributors per valid frame (None if not published)."""
+        if not self.frames or self.vframes[key] < self.min_valid_share * self.frames:
+            return None
+        return self.cnt[key] / self.vframes[key]
 
     def result(self, min_group: int) -> Dict:
         pm = float(np.mean(self.people)) if self.people else 0.0
         ppm = float(np.mean(self.posture_people)) if self.posture_people else 0.0
-        # Shares describe the posture subset (not accessibility-excluded); it must meet k too.
-        # Behaviour describes the posture subset (not accessibility-excluded); it must meet k.
         ok = ppm >= min_group
         out = {"people_mean": round(pm, 2), "insufficient": int(not ok), "behaviour_people": round(ppm, 2)}
-        for k in ("facing_front", "head_up", "looking_down", "upright"):
-            out[f"{k}_pct"] = round(100 * self.sums[k] / self.n[k], 1) if ok and self.n[k] else None
-        out["hand_raises"] = self.hands if ok else None
-        out["movement"] = round(self.move_sum / self.move_n, 4) if ok and self.move_n else None
+        ns = []
+        for key in ("facing_front", "head_up", "looking_down", "upright"):
+            n = self.indicator_n(key)
+            out[f"{key}_pct"] = round(100 * self.sum[key] / self.cnt[key], 1) if ok and n is not None else None
+            if out[f"{key}_pct"] is not None:
+                ns.append(n)
+        n = self.indicator_n("movement")
+        out["movement"] = round(self.sum["movement"] / self.cnt["movement"], 4) if ok and n is not None else None
+        if out["movement"] is not None:
+            ns.append(n)
+        out["hand_raises"] = self.hands if ok and self.hand_frames >= self.min_valid_share * self.frames else None
+        out["min_indicator_n"] = round(min(ns), 1) if ns else None
         return out
 
 
@@ -86,8 +117,9 @@ class MinuteAggregator:
         self.reset()
 
     def reset(self):
-        self.cls = _ZoneShares()
-        self.zones = {z: _ZoneShares() for z in ZONES}
+        vs = self.cfg["privacy"].get("min_valid_frame_share", 0.5)
+        self.cls = _ZoneShares(self.min_group, vs)
+        self.zones = {z: _ZoneShares(self.min_group, vs) for z in ZONES}
         self.prob = {k: ShareWithUncertainty() for k in PROB_KEYS}
         self.conf, self.missing, self.latency = [], [], []
         self.upright_measurable = self.upright_total = 0
@@ -105,7 +137,13 @@ class MinuteAggregator:
         posture = [s for s in states if not s.get("excluded")]
         for key, pk in PROB_KEYS.items():
             self.prob[key].max_people = max(self.prob[key].max_people, len(posture))
-            self.prob[key].add_frame([s.get(pk) for s in posture], [s.get("tid") for s in posture])
+            vals = [(s.get(pk), s.get("tid")) for s in posture if s.get(pk) is not None]
+            # interval uses exactly the frames the point estimate uses (>= k measured students)
+            if len(vals) >= self.min_group:
+                self.prob[key].add_frame([v for v, _ in vals], [i for _, i in vals])
+            else:
+                self.prob[key].unknown += len(posture) - len(vals)
+                self.prob[key].total += len(posture)
         for s in states:
             self.person_frames += 1
             self.excluded += int(bool(s.get("excluded")))
@@ -128,7 +166,8 @@ class MinuteAggregator:
             r = self.prob[key].result(self.min_group, self.max_ci, self.z)
             if r["unknown_pct"] is not None:
                 unknown.append(r["unknown_pct"])
-            if ok:
+            if ok and res.get(f"{key}_pct") is not None:
+                # point estimate and interval: same estimand (ratio over valid frames)
                 res[f"{key}_pct"] = r["pct"]
                 res[f"{key}_ci_low"], res[f"{key}_ci_high"] = r["ci_low"], r["ci_high"]
                 if key == "head_up":

@@ -73,7 +73,7 @@ BEHAVIOUR_DERIVED_COLS = [
     "modalities_used",
 ]
 # Stored only under their own rule (R5): accessibility-excluded share and the measured count.
-SPECIAL_COLS = {"excluded_pct", "behaviour_people"}
+SPECIAL_COLS = {"excluded_pct", "behaviour_people", "min_indicator_n"}
 INFERRED_PHASE_COLS = ["phase", "phase_source", "phase_confidence"]
 # Teacher = one person: only with consent (R6).
 TEACHER_MINUTE_COLS = ["teacher_present_pct", "teacher_moving_pct", "teacher_events", "teacher_gesture_events"]
@@ -195,6 +195,11 @@ def audit_database(con, k: int) -> List[str]:
         for sid, m, pm, ins in q(f"SELECT session_id, minute, {size}, insufficient FROM minutes "
                                  f"WHERE ({size} < ? OR insufficient = 1) AND ({cond})", k):
             v.append(f"minutes s{sid} m{m}: behaviour stored with {pm} people (< {k}) or for a suppressed minute")
+    for table, cl in (("minutes", cols), ("zone_minutes", zcols)):
+        if "min_indicator_n" in cl:
+            for row in q(f"SELECT session_id, minute, min_indicator_n FROM {table} "
+                         "WHERE min_indicator_n IS NOT NULL AND min_indicator_n < ?", k - 1e-9):
+                v.append(f"{table} s{row[0]} m{row[1]}: an indicator was computed from {row[2]} measured students")
     if "excluded_pct" in cols:
         for sid, m, pm, ex in q("SELECT session_id, minute, people_mean, excluded_pct FROM minutes WHERE excluded_pct IS NOT NULL"):
             n_ex = (pm or 0) * ex / 100.0
@@ -208,14 +213,14 @@ def audit_database(con, k: int) -> List[str]:
                     v.append(f"{table} s{row[0]} m{row[1]}: people_mean - behaviour_people reveals "
                              f"{(row[2] or 0) - row[3]:.1f} excluded people")
     if "teacher_moving_pct" in cols:
-        n = q("SELECT COUNT(*) FROM minutes WHERE teacher_present_pct IS NOT NULL OR teacher_moving_pct IS NOT NULL")[0][0]
-        consent = False
-        try:
-            consent = all('"teacher_consent": true' in (r[0] or "") for r in q("SELECT settings_json FROM sessions"))
-        except Exception:
-            pass
-        if n and not consent:
-            v.append(f"minutes: teacher data stored in {n} minute(s) without teacher.consent")
+        # Review R1-04: consent is checked per session (each session's own settings), so a
+        # consented session next to a non-consented one is judged correctly.
+        tcols = [c for c in TEACHER_MINUTE_COLS if c in cols]
+        tcond = " OR ".join(f"m.{c} IS NOT NULL" for c in tcols)
+        for sid, n in q(f"SELECT m.session_id, COUNT(*) FROM minutes m JOIN sessions s ON s.id = m.session_id "
+                        f"WHERE ({tcond}) AND COALESCE(s.settings_json, '') NOT LIKE ? GROUP BY m.session_id",
+                        '%"teacher_consent": true%'):
+            v.append(f"session {sid}: teacher data stored in {n} minute(s) without teacher.consent")
     zcond = " OR ".join(f"{c} IS NOT NULL" for c in ZONE_BEHAVIOUR_COLS)
     for sid, m, z, pm in q(f"SELECT session_id, minute, zone, {zsize} FROM zone_minutes "
                            f"WHERE {zsize} < ? AND ({zcond})", k):

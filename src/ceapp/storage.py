@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS zone_minutes (
     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     minute INTEGER NOT NULL,
     zone TEXT NOT NULL,
-    people_mean REAL, behaviour_people REAL, insufficient INTEGER,
+    people_mean REAL, behaviour_people REAL, min_indicator_n REAL, insufficient INTEGER,
     facing_front_pct REAL, head_up_pct REAL, looking_down_pct REAL, upright_pct REAL,
     hand_raises INTEGER, movement REAL,
     PRIMARY KEY (session_id, minute, zone)
@@ -87,6 +87,7 @@ MINUTE_COLS: Dict[str, str] = {
     "n_frames": "INTEGER", "people_mean": "REAL", "people_max": "INTEGER", "coverage_pct": "REAL",
     "kpt_conf_mean": "REAL", "missing_kpt_pct": "REAL", "upright_measurable_pct": "REAL", "insufficient": "INTEGER",
     "behaviour_people": "REAL",  # people whose behaviour is measured (not accessibility-excluded)
+    "min_indicator_n": "REAL",   # fewest measured contributors behind any published indicator (>= k)
     # core indicators (+ F8 uncertainty)
     "facing_front_pct": "REAL", "facing_front_ci_low": "REAL", "facing_front_ci_high": "REAL",
     "head_up_pct": "REAL", "head_up_ci_low": "REAL", "head_up_ci_high": "REAL",
@@ -125,7 +126,7 @@ MINUTE_COLS: Dict[str, str] = {
     # F8 interval provenance
     "ci_method": "TEXT", "id_fragmentation": "REAL",
 }
-ZONE_COLS = ["people_mean", "behaviour_people", "insufficient", "facing_front_pct", "head_up_pct", "looking_down_pct",
+ZONE_COLS = ["people_mean", "behaviour_people", "min_indicator_n", "insufficient", "facing_front_pct", "head_up_pct", "looking_down_pct",
              "upright_pct", "hand_raises", "movement"]
 
 
@@ -145,8 +146,11 @@ def connect(db_path: Path) -> sqlite3.Connection:
     sr = {r[1] for r in con.execute("PRAGMA table_info(strategy_responses)")}
     if sr and "detected" not in sr:
         con.execute("ALTER TABLE strategy_responses ADD COLUMN detected INTEGER")
-    if "behaviour_people" not in {r[1] for r in con.execute("PRAGMA table_info(zone_minutes)")}:
+    zc = {r[1] for r in con.execute("PRAGMA table_info(zone_minutes)")}
+    if "behaviour_people" not in zc:
         con.execute("ALTER TABLE zone_minutes ADD COLUMN behaviour_people REAL")
+    if "min_indicator_n" not in zc:
+        con.execute("ALTER TABLE zone_minutes ADD COLUMN min_indicator_n REAL")
     con.commit()
     return con
 
