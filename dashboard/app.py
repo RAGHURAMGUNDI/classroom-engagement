@@ -313,10 +313,11 @@ with tab_strategy:
             if (sel.n_events < 8).any():
                 st.caption("Fewer than 8 events: descriptive only. Pool lectures with `analyze_strategies.py`.")
             with st.expander("How these are calculated"):
-                st.markdown("- **Change**: mean in [5 s, 90 s] after each event minus the 30 s before, averaged over "
+                st.markdown("- **Change**: mean in [5 s, 35 s) after each event minus the 30 s before, averaged over "
                             "events; 95% interval treats overlapping events as one cluster.\n"
                             "- **Latency / peak / duration / recovery**: from the mean curve, against a noise band of "
-                            "±2 SD (autocorrelation-adjusted).\n"
+                            "±2 SD (autocorrelation-adjusted); shown only when the change differs from the matched "
+                            "baseline (p < 0.05), otherwise empty = no detectable response.\n"
                             "- **vs matched baseline**: the same calculation at random times inside the same teaching "
                             "activity without the event; p = how often such pseudo-events give a change this large.\n"
                             "- Groups (front/middle/back) are shown only where each zone had enough measured students.")

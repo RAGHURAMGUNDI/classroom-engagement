@@ -19,7 +19,9 @@ Definitions (event e at time t_e, grid step h = 5 s, windows: pre P, post Q, lag
   response curve  r_e(tau) = mean s(t) for t in [t_e + tau, t_e + tau + h) - b_e,  tau in [-P, Q)
   mean curve      R(tau) = mean_e r_e(tau);  95% CI by cluster bootstrap over events, where events
                   whose windows overlap form one cluster (block bootstrap)
-  effect          Delta_e = mean s on [t_e + L, t_e + Q] - b_e;  Delta = mean_e Delta_e
+  effect          Delta_e = mean s on [t_e + L, t_e + L + W) - b_e;  Delta = mean_e Delta_e
+                  (W = effect_window_s, default 30 s: the short-term response; the curve itself
+                  runs to Q so slower or longer responses are still visible)
   noise band      +/- z * sigma * sqrt((1 + rho) / (1 - rho)) / sqrt(B), where sigma and rho are the
                   noise SD and lag-1 autocorrelation of the series around a running median (so
                   slow teaching-phase level changes are not counted as noise) and B is the number
@@ -28,6 +30,8 @@ Definitions (event e at time t_e, grid step h = 5 s, windows: pre P, post Q, lag
   magnitude       R at the bin of largest |R| after the latency (signed)
   duration        length of the first contiguous run outside the band, starting at the latency
   recovery time   time from the peak until R is back inside the band (None = not within Q)
+                  (latency/magnitude/duration/recovery are reported only if the response differs
+                  from the context-matched baseline at p < alpha; otherwise "no detectable response")
   context-matched baseline
                   pseudo-events at random times inside segments of the SAME activity as the
                   real events' context, at least avoid_s (30 s) from any real event; Delta_null
@@ -193,13 +197,13 @@ def block_bootstrap(curves: np.ndarray, blocks: List[List[int]], stat, n_boot: i
     return np.asarray(vals)
 
 
-def delta_interval(deltas: np.ndarray, blocks: List[List[int]], seed: int = 0, few: int = 10):
+def delta_interval(deltas: np.ndarray, blocks: List[List[int]], seed: int = 0, few: int = 20):
     """95% CI of the mean event effect, respecting clusters of overlapping events.
 
-    With many clusters (>= few): percentile bootstrap over clusters. With few clusters the
-    bootstrap is known to under-cover (it was 0.80 instead of 0.95 with 4 clusters in
-    validate_strategy.py), so a t interval on cluster means with (B - 1) degrees of freedom
-    is used instead (more conservative)."""
+    With many clusters (>= few, default 20): percentile bootstrap over clusters. With fewer
+    the bootstrap under-covers (validate_strategy.py: 0.85 with 4 clusters; with 12 independent
+    events it excluded 0 in 10% of no-effect runs instead of 5%), so a t interval on cluster
+    means with (B - 1) degrees of freedom is used instead."""
     from .uncertainty import t_quantile
     d = np.asarray(deltas, float)
     B = len(blocks)
@@ -257,6 +261,9 @@ class StrategyAnalyzer:
         self.n_null = s.get("n_null", 500)
         self.z = s.get("band_z", 2.0)
         self.seed = s.get("seed", 0)
+        self.alpha = s.get("alpha", 0.05)
+        # primary effect window [lag, lag + effect_window_s): short-term response (pre-register it)
+        self.eff_end = min(self.post, self.lag + s.get("effect_window_s", 30))
 
     def analyse_event_type(self, grid_t: np.ndarray, s: np.ndarray, times: Sequence[float],
                            context_segments: Sequence[Segment], context_activity: Optional[str],
@@ -275,7 +282,7 @@ class StrategyAnalyzer:
         fin = s[np.isfinite(s)]
         sigma, rho = noise_model(fin, 13) if len(fin) > 10 else (float(np.nanstd(s)), 0.0)
         band = self.z * sigma * math.sqrt((1 + rho) / (1 - rho)) / math.sqrt(max(len(blocks), 1))
-        post_sel = (taus >= self.lag) & (taus < self.post)
+        post_sel = (taus >= self.lag) & (taus < self.eff_end)
         deltas = np.nanmean(C[:, post_sel], axis=1)
         delta = float(np.nanmean(deltas))
         met = response_metrics(taus, R, band, self.h)
@@ -293,6 +300,14 @@ class StrategyAnalyzer:
         else:
             res["matched_null_mean"] = res["excess"] = res["matched_p"] = None
             res["n_null"] = 0
+        # Shape metrics (latency, peak, duration, recovery) are reported only when the response is
+        # distinguishable from the context-matched baseline (p < alpha). Otherwise a band crossing
+        # somewhere in 18 post-event bins happens by chance in ~38% of no-effect lectures
+        # (validate_strategy.py).
+        res["detected"] = bool(res["matched_p"] is not None and res["matched_p"] < self.alpha)
+        if not res["detected"]:
+            for k_ in ("latency_s", "magnitude", "duration_s", "recovery_s"):
+                res[k_] = None
         return res
 
     def _matched_null(self, grid_t, s, n_events, segments, activity, avoid):
@@ -318,7 +333,7 @@ class StrategyAnalyzer:
             if len(kept) < 3:
                 continue
             taus = np.arange(-self.pre, self.post, self.h)
-            sel = (taus >= self.lag) & (taus < self.post)
+            sel = (taus >= self.lag) & (taus < self.eff_end)
             out.append(float(np.nanmean(np.nanmean(C[:, sel], axis=1))))
         return np.asarray(out)
 
@@ -356,7 +371,8 @@ def _blocks_of(v: List[Tuple[int, float]], size: int = 5) -> List[List[float]]:
 
 def random_effects(estimates: Sequence[float], ses: Sequence[float]) -> Optional[Dict]:
     """DerSimonian-Laird random-effects pooling of per-lecture effects (e.g. Delta per session).
-    Returns pooled estimate, 95% CI, tau^2 (between-lecture variance) and I^2 (heterogeneity)."""
+    Returns pooled estimate, 95% CI (Hartung-Knapp, t with k-1 df; the plain DL normal
+    interval is also given as ci_dl), tau^2 (between-lecture variance) and I^2."""
     y = np.asarray(estimates, float)
     v = np.asarray(ses, float) ** 2
     ok = np.isfinite(y) & np.isfinite(v) & (v > 0)
@@ -373,7 +389,14 @@ def random_effects(estimates: Sequence[float], ses: Sequence[float]) -> Optional
     mu = float(np.sum(ws * y) / np.sum(ws))
     se = float(math.sqrt(1 / np.sum(ws)))
     i2 = max(0.0, (q - (k - 1)) / q) if q > 0 else 0.0
-    return {"k": k, "pooled": mu, "ci": (mu - 1.96 * se, mu + 1.96 * se), "tau2": tau2, "I2": i2, "Q": q}
+    # Hartung-Knapp(-Sidik-Jonkman) interval: with few lectures the DL normal interval is too
+    # narrow; HK rescales the variance by the weighted residual spread and uses t(k-1).
+    from .uncertainty import t_quantile
+    hk_var = float(np.sum(ws * (y - mu) ** 2) / ((k - 1) * np.sum(ws)))
+    hk_se = math.sqrt(max(hk_var, se ** 2 * 1e-6))
+    hk = t_quantile(0.975, k - 1) * hk_se
+    return {"k": k, "pooled": mu, "ci": (mu - hk, mu + hk), "ci_dl": (mu - 1.96 * se, mu + 1.96 * se),
+            "tau2": tau2, "I2": i2, "Q": q}
 
 
 def spearman(x: Sequence[float], y: Sequence[float]) -> Optional[float]:

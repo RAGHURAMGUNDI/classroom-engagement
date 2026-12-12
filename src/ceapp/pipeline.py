@@ -611,7 +611,8 @@ class SessionProcessor:
                                   "duration_s": r["duration_s"], "recovery_s": r["recovery_s"],
                                   "matched_null": None if r["matched_null_mean"] is None else r["matched_null_mean"] * scale,
                                   "excess": None if r["excess"] is None else r["excess"] * scale,
-                                  "matched_p": r["matched_p"], "autocorr": r["rho"]})
+                                  "matched_p": r["matched_p"], "autocorr": r["rho"],
+                                  "detected": int(r["detected"])})
                 for tau, mval, lo, hi in zip(r["taus"], r["curve"], r["curve_lo"], r["curve_hi"]):
                     if np.isfinite(mval):
                         curve_rows.append({"event_type": etype, "indicator": ind, "zone": zone,

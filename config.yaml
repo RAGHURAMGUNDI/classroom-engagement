@@ -253,6 +253,8 @@ strategy:
   pre_s: 30                   # baseline window before each event
   post_s: 90                  # response window after each event
   lag_s: 5
+  effect_window_s: 30         # primary effect: mean change in [lag, lag + 30 s) (pre-register this)
+  alpha: 0.05                 # latency/peak/duration/recovery shown only if p (matched) < alpha
   bin_s: 5
   min_events: 3               # fewer events of a type in a lecture: nothing stored
   reliable_events: 8          # below this a lecture's result is flagged "few events": pool across lectures

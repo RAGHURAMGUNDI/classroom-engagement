@@ -75,22 +75,24 @@ def main():
     out = {}
 
     # A. known response
-    lat, mag, rec, cover = [], [], [], []
-    td = true_delta(10, 0.12, 20, 15, an.lag, an.post)
+    lat, mag, rec, cover, det = [], [], [], [], []
+    td = true_delta(10, 0.12, 20, 15, an.lag, an.eff_end)
     for _ in range(a.reps):
         ev = make_events(rng, 12, 120, 3400, 200)
         t, s = series(rng, 720, a.rho, 0.05, ev)
         r = an.analyse_event_type(t, s, ev, segs, "presentation", ev)
         lat.append(r["latency_s"]); mag.append(r["magnitude"]); rec.append(r["recovery_s"])
+        det.append(r["detected"])
         cover.append(r["delta_ci"][0] <= td <= r["delta_ci"][1])
     lat_ok = [x for x in lat if x is not None]
     out["A_known_response"] = {
         "true": {"delay_s": 10, "magnitude": 0.12, "plateau_s": 20, "decay_tau_s": 15, "delta": round(td, 4)},
         "latency_median_s": float(np.median(lat_ok)) if lat_ok else None,
         "latency_found_pct": 100 * len(lat_ok) / len(lat),
-        "magnitude_median": float(np.median([m for m in mag if m is not None])),
+        "magnitude_median": float(np.median([m for m in mag if m is not None])) if any(m is not None for m in mag) else None,
         "recovery_found_pct": 100 * float(np.mean([x is not None for x in rec])),
-        "delta_ci_coverage": float(np.mean(cover))}
+        "delta_ci_coverage": float(np.mean(cover)),
+        "response_detected_pct (power)": 100 * float(np.mean(det))}
 
     # B. no effect: false positive rates
     fp_matched, fp_naive, fp_ci, fp_lat = [], [], [], []
@@ -103,7 +105,7 @@ def main():
         fp_lat.append(r["latency_s"] is not None)
         # naive: all post bins vs all pre bins as independent samples (Welch z)
         pre = np.concatenate([s[(t >= e - an.pre) & (t < e)] for e in ev])
-        post = np.concatenate([s[(t >= e + an.lag) & (t < e + an.post)] for e in ev])
+        post = np.concatenate([s[(t >= e + an.lag) & (t < e + an.eff_end)] for e in ev])
         z = (post.mean() - pre.mean()) / math.sqrt(pre.var(ddof=1) / len(pre) + post.var(ddof=1) / len(post))
         fp_naive.append(abs(z) > 1.96)
     out["B_no_effect_false_positive_rate"] = {"context_matched_test": float(np.mean(fp_matched)),
@@ -114,7 +116,7 @@ def main():
 
     # C. overlapping windows (events 40-80 s apart): block vs plain event bootstrap
     cov_block, cov_plain, cov_used = [], [], []
-    td_c = true_delta(10, 0.12, 20, 15, an.lag, an.post)
+    td_c = true_delta(10, 0.12, 20, 15, an.lag, an.eff_end)
     for _ in range(a.reps):
         ev, t0 = [], 200.0
         while t0 < 3300 and len(ev) < 16:
@@ -122,7 +124,7 @@ def main():
             t0 += rng.uniform(40, 80) if len(ev) % 4 else rng.uniform(400, 600)
         t, s = series(rng, 720, a.rho, 0.05, ev)
         taus, C, kept = fst.event_curves(t, s, ev, an.pre, an.post, an.h)
-        sel = (taus >= an.lag) & (taus < an.post)
+        sel = (taus >= an.lag) & (taus < an.eff_end)
         d = np.nanmean(C[:, sel], axis=1)
         # the overlapping responses add up, so the target is the expected Delta given this event
         # pattern: estimate it from a noise-free series with the same events
@@ -141,7 +143,8 @@ def main():
                                                "block_bootstrap": float(np.mean(cov_block)),
                                                "plain_event_bootstrap": float(np.mean(cov_plain)), "nominal": 0.95}
     out["settings"] = {"reps": a.reps, "rho_per_5s_bin": a.rho, "noise_sd": 0.05, "events": 12,
-                       "pre_s": an.pre, "post_s": an.post, "lag_s": an.lag}
+                       "pre_s": an.pre, "post_s": an.post, "lag_s": an.lag,
+                       "effect_window": [an.lag, an.eff_end]}
     print(json.dumps(out, indent=1))
     (ROOT / "outputs").mkdir(exist_ok=True)
     (ROOT / "outputs" / "strategy_validation.json").write_text(json.dumps(out, indent=1))

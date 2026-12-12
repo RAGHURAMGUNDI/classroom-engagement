@@ -23,6 +23,18 @@ project's intended use (non-commercial academic research).
 | pytest 9.1.1 (tests only) | MIT | |
 | onnx (tests only, stand-in models) | Apache-2.0 | |
 
+Optional audio packages (`requirements-audio.txt`, installed only after approval; licences from package metadata):
+
+| Package | Licence | Notes |
+|---|---|---|
+| webrtcvad-wheels 2.0.14.post1 | MIT (wrapper, LICENSE file in the wheel) | bundles Google's WebRTC VAD C code, which the WebRTC project distributes under a BSD-style licence (to be confirmed against the bundled source files) |
+| sounddevice 0.5.2 | MIT | only for live microphones |
+
+**Silero VAD model** (optional). The `silero_vad.onnx` file and its MIT LICENSE are extracted from the official
+`silero-vad` 6.3 wheel on PyPI by `download_models.py --vad`. The licence file is checked in the wheel: "MIT
+License". The wheel's PyTorch dependency is not installed. The weights are distributed under MIT; the Silero
+project does not publish a dataset list in the wheel, which remains an open item to check.
+
 No GPL/AGPL package is used. **Not used on purpose:** OpenPose (non-commercial research licence, and hard to
 build) and Ultralytics YOLO (AGPL-3.0).
 

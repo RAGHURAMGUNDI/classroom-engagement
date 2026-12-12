@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS strategy_responses (
     event_type TEXT, indicator TEXT, zone TEXT, source TEXT, context_activity TEXT,
     n_events INTEGER, n_blocks INTEGER, delta REAL, ci_low REAL, ci_high REAL,
     latency_s REAL, magnitude REAL, duration_s REAL, recovery_s REAL,
-    matched_null REAL, excess REAL, matched_p REAL, autocorr REAL
+    matched_null REAL, excess REAL, matched_p REAL, autocorr REAL, detected INTEGER
 );
 CREATE TABLE IF NOT EXISTS response_curves (
     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -142,6 +142,9 @@ def connect(db_path: Path) -> sqlite3.Connection:
     for col, typ in MINUTE_COLS.items():
         if col not in have:
             con.execute(f"ALTER TABLE minutes ADD COLUMN {col} {typ}")
+    sr = {r[1] for r in con.execute("PRAGMA table_info(strategy_responses)")}
+    if sr and "detected" not in sr:
+        con.execute("ALTER TABLE strategy_responses ADD COLUMN detected INTEGER")
     if "behaviour_people" not in {r[1] for r in con.execute("PRAGMA table_info(zone_minutes)")}:
         con.execute("ALTER TABLE zone_minutes ADD COLUMN behaviour_people REAL")
     con.commit()

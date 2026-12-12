@@ -85,12 +85,43 @@ All metrics are reported **per camera, per hall and per row band**, with the num
 confidence intervals that resample whole 5-minute blocks or whole sessions (never single minutes, which are
 correlated).
 
+## 6b. Multimodal and teaching-strategy additions (only with audio approval and instructor consent)
+
+- **Audio approval:** a separate IRB item for microphones. Use the instructor lapel microphone only with the
+  instructor's written consent (`teacher.consent`), plus one room microphone. Nothing is recorded by the app; if
+  recordings are made for validation, they follow the same encrypted storage and retention as video.
+- **Speech-activity reference:** observers mark who is speaking in 10 s windows on a 20 % sample of minutes
+  (instructor / student(s) / both / nobody), blind to the app. Metrics:
+  - per-window precision, recall and F1 of instructor speech and class speech;
+  - MAE of the per-minute shares;
+  - turn-change count agreement (ICC).
+- **VAD benchmark before the pilot:** compare energy, WebRTC and Silero on a licensed real-speech corpus mixed
+  with recorded empty-room noise at 0–30 dB SNR (synthetic tests cannot validate Silero).
+- **Synchronisation:** clap at start and end of each session; report the residual after correction (target
+  < 100 ms) on a third, held-out clap.
+- **Phase comparison:**
+  - run `evaluate_multimodal.py` in REAL mode on annotated lectures (leave-one-lecture-out): rules vs vision vs
+    audio vs fused vs fused + events;
+  - report κ and macro-F1 with lecture-bootstrap CIs;
+  - report the share of conflict minutes and the observers' verdict on them.
+- **Teaching-strategy analytics:** activities and events from independent observers only; inferred activities
+  are not used for conclusions. Pre-register:
+  - event types (e.g. question posed, slide change, start of group work);
+  - indicators;
+  - windows (30 s / 90 s);
+  - the primary metric: Δ against a context-matched baseline.
+
+  Pool lectures with random effects (Hartung–Knapp CI) and report I². Treat poll and quiz correlations as
+  exploratory, with at least 10 lectures.
+
 ## 7. Ablations (on the tuning set; repeated once on the test set)
 
 - single camera vs fused; calibration with 4 vs 6+ points; with vs without time-offset correction;
 - adaptive vs global head threshold (F6/F8); personal reference on/off;
 - presets: lightweight vs balanced vs crowded (RTMO) in the large hall;
-- adaptive sampling (F9) on/off: indicator MAE and FPS.
+- adaptive sampling (F9) on/off: indicator MAE and FPS;
+- multimodal: audio off / room microphone only / both channels; energy vs WebRTC vs Silero VAD; with vs without
+  temporal smoothing; with vs without instructor events (`evaluate_multimodal.py` lists these conditions).
 
 ## 8. Reporting rules
 

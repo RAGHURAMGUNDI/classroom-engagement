@@ -182,3 +182,100 @@ None yet. Next steps:
    overhead.
 2. Accuracy on a public crowded-scene subset, which is round-2 work.
 3. After ethics approval, the protocol in `docs/validation_protocol.md`.
+
+---
+
+# Part 2 – Round 2 (branch `dev/round-2-multimodal`, 12 Dec 2026)
+
+Every result in this part is **SIMULATED** or uses **synthetic** signals. No classroom audio or video was recorded
+or processed.
+
+## 2.1 Tests
+
+| Suite | Result |
+|---|---|
+| `python -m pytest -q` | **136 passed** (104 in round 1) |
+| New: `test_multimodal.py` (14), `test_strategy.py` (11), `test_reliability.py` (4), `test_dashboard.py` (2, every tab rendered headless), plus a pose-filter test | passed |
+| GitHub Actions on the round-2 PR | see the PR checks |
+
+## 2.2 Voice activity detectors on SYNTHETIC speech-like audio
+
+1500 frames, alternating speech and silence; noise at −60 / −45 / −38 dBFS, with speech at −30 dBFS.
+
+| Detector | Precision | Recall |
+|---|---|---|
+| Energy (with hangover) | 0.87 / 0.87 / 0.90 | 0.99 / 0.98 / 0.97 |
+| WebRTC (aggressiveness 2) | 0.94 / 0.93 / 0.93 | 0.99 / 0.97 / 0.93 |
+| Silero v6.3 | 0.00 | 0.00 |
+
+The Silero result is **not** a weakness of Silero. A real-speech model does not respond to a synthetic harmonic
+signal, so synthetic tests cannot validate it. A real-speech benchmark is a roadmap item.
+
+## 2.3 Multimodal phase inference, SIMULATED
+
+Setup: 8 lessons × 30 min, random lesson plans, leave-one-session-out. Full table in `docs/multimodal_results.md`.
+
+| Condition | Accuracy | Macro-F1 | κ (95% CI over sessions) |
+|---|---|---|---|
+| Existing vision rules (round 1) | 0.783 | 0.661 | 0.717 |
+| Vision only (fitted) | 0.754 | 0.584 | 0.668 (0.54–0.82) |
+| Audio only (fitted) | 0.950 | 0.769 | 0.933 (0.89–0.97) |
+| **Vision + audio** | **0.958** | **0.849** | **0.944 (0.90–0.98)** |
+| … no temporal smoothing | 0.908 | 0.796 | 0.878 |
+| … zero-shot prior parameters | 0.892 | 0.779 | 0.859 |
+| … audio SNR 8 dB | 0.838 | 0.731 | 0.782 |
+| … ~50% audio dropout (automatic fallback) | 0.912 | 0.729 | 0.882 |
+| … room microphone only | 0.879 | 0.757 | 0.838 |
+| Single-feature ablations (instructor %, class %, turns, movement, head lowered) | 0.958–0.967 | 0.845–0.858 | 0.944–0.956 |
+
+What this shows, and what it does not:
+
+- **Absolute numbers are optimistic by construction.** The simulator's speech patterns per phase are the same
+  assumptions as the priors.
+- **The informative parts are the differences between rows:**
+  - audio helps where vision is ambiguous (heads-up discussion);
+  - smoothing matters;
+  - low SNR and dropout degrade gracefully towards vision-only;
+  - a room microphone alone is clearly worse than with the instructor lapel microphone.
+- No single audio feature is critical (they are redundant in the simulator).
+- **Transition minutes** are mostly missed (2 of 9).
+- Instructor events add nothing here, because the simulator only marks slide changes.
+
+## 2.4 Teaching-strategy statistics, SYNTHETIC (`validate_strategy.py --reps 200`)
+
+Setup: AR(1) noise with ρ = 0.8 per 5 s bin and noise SD 0.05; 12 events. Responses injected with a 10 s delay,
++0.12, a 20 s plateau and a 15 s decay.
+
+| Check | Result | Target |
+|---|---|---|
+| Latency (median) | 10 s, found in 100% | 10 s |
+| Peak magnitude (median) | 0.129 | 0.12 |
+| Recovery found | 98.5% | – |
+| 95% CI coverage of Δ | 0.965 | 0.95 |
+| Power (response detected vs context-matched baseline) | 100% | – |
+| False positives, no effect: context-matched test | **0.04** | 0.05 |
+| False positives, no effect: CI excludes 0 | **0.055** | 0.05 |
+| False positives, no effect: naive test treating bins as independent | 0.305 | 0.05 |
+| Spurious "latency found", no effect (with detection gate) | 0.04 | – |
+| Overlapping events (4 clusters): app's interval | 0.985 | 0.95 |
+| Overlapping events (4 clusters): cluster bootstrap | 0.825 | 0.95 |
+
+Before the fixes described in CLAUDE_RESPONSE.md C2:
+- the CI excluded 0 in 10% of no-effect runs;
+- a spurious latency appeared in 37.5% of them;
+- the simulated slide-change response was missed (p = 0.98) because of the 90 s effect window.
+
+## 2.5 A/V synchronisation, SIMULATED (`estimate_av_sync.py --simulate`)
+
+| True offset, drift | Estimated |
+|---|---|
+| +1.300 s, +120 ppm | +1.320 s, +122.2 ppm |
+| −0.700 s, −60 ppm | −0.696 s, −56.6 ppm (claps located to one 32 ms frame) |
+
+The automatic cross-correlation method recovered a 1.5 s / 200 ppm clock to < 0.6 s at minute 33
+(`test_av_sync_from_events_and_automatic`).
+
+## 2.6 Real data
+
+None. The multimodal and teaching-strategy features need audio approval and instructor consent before any real
+test. The protocol is in `docs/validation_protocol.md` §6b.

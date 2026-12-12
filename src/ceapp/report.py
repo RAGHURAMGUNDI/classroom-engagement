@@ -199,10 +199,12 @@ def build_report(con, sid: int, k: int) -> str:
                                   ("excess", "vs matched"), ("matched_p", "p (matched)")],
                            fmt={k: (lambda v: f"{v:+.1f}") for k in ("delta", "ci_low", "ci_high", "magnitude", "excess")}
                            | {"matched_p": lambda v: f"{v:.3f}"}))
-        parts.append("<p class='note'>Change = mean in [5 s, 90 s] after the event minus the 30 s before, in "
+        parts.append("<p class='note'>Change = mean in [5 s, 35 s) after the event minus the 30 s before, in "
                      "percentage points (movement: shoulder-widths/s). 95% interval respects clusters of overlapping "
                      "events. 'vs matched' compares with pseudo-events inside the same activity (context-matched "
-                     "baseline). Fewer than 8 events: treat as descriptive and pool across lectures.</p>")
+                     "baseline). Latency, peak, duration and recovery are shown only when the change differs from that "
+                     "baseline (p &lt; 0.05); '-' means no detectable response. Fewer than 8 events: treat as "
+                     "descriptive and pool across lectures.</p>")
         shown = 0
         for et in sorted({r["event_type"] for r in resp}):
             rows = [c for c in curves if c["event_type"] == et and c["indicator"] == "head_up" and c["zone"] == "class"]

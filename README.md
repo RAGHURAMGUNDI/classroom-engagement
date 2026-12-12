@@ -33,6 +33,32 @@ Each feature has its own tests (`tests/test_fNN_*.py`) and validation scenario:
 
 Try them all on a simulated class: `python process_video.py --demo --demo-cameras 2`
 
+## Flagship research modules (round 2)
+
+| Module | What it adds | Docs |
+|---|---|---|
+| **Multimodal classroom interaction** (optional audio, **off by default**) | Local voice-activity detection (energy / WebRTC / Silero) on approved microphone channels: instructor and class speech shares, overlap, turn changes, relative acoustic activity; audio-video clock offset and drift; teaching-phase fusion of vision, audio and instructor-marked events with reliability weights, automatic vision-only fallback, disagreement flags and uncertainty | [docs/multimodal.md](docs/multimodal.md) |
+| **Teaching Strategy Response Analytics** (needs instructor consent) | Event-aligned class response curves; latency, magnitude, duration, recovery; context-matched baselines; cluster-aware intervals; zone comparisons; between-activity comparisons; pooling across lectures (random effects); exploratory links to class-level polls and quizzes; post-lecture reports; dashboard tab "Teaching Strategy Analytics" | [docs/teaching_strategy.md](docs/teaching_strategy.md) |
+
+No transcription, voice identification, emotion recognition or stored audio. Speech activity is not engagement,
+posture is not attention, and associations in time are not causes.
+
+Try both on SIMULATED data (simulated class, simulated microphones, simulated observer annotations):
+
+```bash
+python process_video.py --demo-multimodal          # also writes outputs/reports/session_<id>.html
+./run_dashboard.sh                                 # tabs "Multimodal timeline" and "Teaching Strategy Analytics"
+python analyze_strategies.py                       # pool lectures
+python evaluate_multimodal.py --quick              # vision vs audio vs fused, ablations (simulated)
+python validate_strategy.py --reps 100             # statistical checks of the response metrics
+```
+
+Real audio (after approval only): `pip install -r requirements-audio.txt`, optionally
+`python download_models.py --vad`, set `audio.enabled`, `audio.approved`, `audio.source`, `audio.channels`,
+and measure clock offset/drift with `python estimate_av_sync.py --wav ... --video-claps ...`.
+Architecture diagram and definitions: [docs/multimodal.md](docs/multimodal.md). References:
+[docs/references.md](docs/references.md).
+
 ## Privacy rules built into the code
 
 | Rule | How it is enforced |
