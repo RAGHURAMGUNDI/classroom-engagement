@@ -176,3 +176,20 @@ def test_change_points_ignore_suppressed_minutes():
         rm.add_frame(float(t), {"head_up": 0.5, "facing_front": 0.5, "looking_down": 0.5, "movement": 0.1})
     rm.mask(lambda t: 60 <= t < 120)
     assert all(v != v for t, v in zip(rm.t, rm.series["head_up"]) if 60 <= t < 120)  # NaN
+
+
+def test_consent_audit_is_per_session(tmp_path):
+    """Review R1-04: a consented session with teacher data next to a non-consented session without it
+    must pass; teacher data in the non-consented session must fail."""
+    import json
+    con = storage.connect(tmp_path / "mix.db")
+    s1 = storage.start_session(con, "consented", "simulated", "x", "cpu", {"teacher_consent": True})
+    s2 = storage.start_session(con, "not consented", "simulated", "x", "cpu", {"teacher_consent": False})
+    storage.save_minute(con, s1, 0, {"class": {"people_mean": 20, "teacher_moving_pct": 30.0}, "zones": {}})
+    storage.save_minute(con, s2, 0, {"class": {"people_mean": 20}, "zones": {}})
+    con.commit()
+    assert disclosure.audit_database(con, K) == []
+    storage.save_minute(con, s2, 1, {"class": {"people_mean": 20, "teacher_moving_pct": 10.0}, "zones": {}})
+    con.commit()
+    v = disclosure.audit_database(con, K)
+    assert len(v) == 1 and f"session {s2}" in v[0]

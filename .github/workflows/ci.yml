@@ -60,7 +60,17 @@ jobs:
           if [ -n "$bad" ]; then echo "Tracked data/media files:"; echo "$bad"; exit 1; fi
       - name: Disclosure audit of a simulated session database
         run: |
-          python process_video.py --demo --max-minutes 4 --label "CI simulated" || true
+          python process_video.py --demo --max-minutes 4 --label "CI simulated"
+          python - <<'PY'
+          import sqlite3, sys
+          con = sqlite3.connect("outputs/classroom.db")
+          sessions = con.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+          minutes = con.execute("SELECT COUNT(*) FROM minutes").fetchone()[0]
+          zones = con.execute("SELECT COUNT(*) FROM zone_minutes").fetchone()[0]
+          published = con.execute("SELECT COUNT(*) FROM minutes WHERE head_up_pct IS NOT NULL").fetchone()[0]
+          print(f"sessions={sessions} minutes={minutes} zone_rows={zones} published_minutes={published}")
+          sys.exit(0 if sessions >= 1 and minutes >= 3 and zones >= 3 and published >= 1 else 1)
+          PY
           python audit_privacy.py
       - name: Offline at the OS level (network namespace, Python guard switched off)
         run: |
