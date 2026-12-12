@@ -1,0 +1,16 @@
+name: Teaching strategy extension
+on:
+  pull_request:
+    paths:
+      - 'extensions/teaching_strategy/**'
+      - '.github/workflows/teaching-strategy.yml'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s extensions/teaching_strategy -v
+      - run: python -m compileall -q extensions/teaching_strategy
