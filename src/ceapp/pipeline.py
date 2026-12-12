@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from . import privacy, storage
+from . import disclosure, netaudit, privacy, storage
 from .aggregate import MinuteAggregator, zone_of
 from .config import project_path
 from .features import PersonFeatures, movement, person_features
@@ -62,8 +62,16 @@ def _open_one(src):
     return cv2.VideoCapture(str(path)), "file"
 
 
-def open_sources(inputs: Sequence) -> Tuple[Iterator[Tuple[float, List[np.ndarray]]], str]:
-    """Yield (t, [frame per camera]). Files are read in lock-step by video time."""
+def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None
+                 ) -> Tuple[Iterator[Tuple[float, List[np.ndarray]]], str]:
+    """Yield (t, [frame per camera]). Files are read in lock-step by video time.
+
+    offsets[i] (seconds): camera i's recording shows the same moment offsets[i] later
+    than camera 0's (e.g. it started earlier or lags). File i is read at t + offsets[i].
+    Measure it with estimate_camera_offsets.py. Live streams are read as they arrive
+    (offset correction for live streams is not implemented yet: see collaboration/ROADMAP.md).
+    """
+    offsets = list(offsets or [0.0] * len(inputs))
     import cv2
 
     caps = [_open_one(s) for s in inputs]
@@ -82,7 +90,7 @@ def open_sources(inputs: Sequence) -> Tuple[Iterator[Tuple[float, List[np.ndarra
                 ok_all = True
                 for i, (cap, k) in enumerate(caps):
                     if k == "file":  # advance this file to time t
-                        while cap.get(cv2.CAP_PROP_POS_FRAMES) / fps[i] <= t + 1e-9:
+                        while cap.get(cv2.CAP_PROP_POS_FRAMES) / fps[i] <= t + offsets[i] + 1e-9:
                             ok, fr = cap.read()
                             if not ok:
                                 ok_all = False
@@ -92,9 +100,11 @@ def open_sources(inputs: Sequence) -> Tuple[Iterator[Tuple[float, List[np.ndarra
                         ok, fr = cap.read()
                         ok_all = ok_all and ok
                         last[i] = fr if ok else last[i]
-                if not ok_all or any(f is None for f in last):
+                if not ok_all:
                     break
                 idx += 1
+                if any(f is None for f in last):
+                    continue  # a camera with a negative offset has no frame yet
                 yield t, list(last)
         finally:
             for cap, _ in caps:
@@ -146,7 +156,8 @@ def camera_specs(cfg: Dict) -> List[Dict]:
             h = np.asarray(c["homography"], float)
         elif c.get("room_points"):
             h = f02.homography_from_points(c["room_points"]["image"], c["room_points"]["room"])
-        specs.append({"input": c.get("input"), "role": c.get("role", "front"), "h": h})
+        specs.append({"input": c.get("input"), "role": c.get("role", "front"), "h": h,
+                      "time_offset_s": float(c.get("time_offset_s") or 0.0)})
     return specs
 
 
@@ -156,6 +167,8 @@ class SessionProcessor:
     def __init__(self, cfg: Dict, con, sid: int, specs: List[Dict]):
         self.cfg, self.con, self.sid, self.specs = cfg, con, sid, specs
         self.min_group = cfg["privacy"]["min_group_size"]
+        self.teacher_consent = bool(cfg.get("teacher", {}).get("consent", False))
+        self.suppressed_minutes = set()   # minutes whose behaviour was not published (R1)
         self.tracker = Tracker(cfg)
         self.agg = MinuteAggregator(cfg)
         self.actions = f05.ActionCounter(cfg, self._skeleton_model())
@@ -178,6 +191,7 @@ class SessionProcessor:
         self.minute_rows: List[Dict] = []
         self.fusion_acc: List[Dict] = []
         self.teacher_events_minute = 0
+        self.teacher_kinds_minute = {}
         self.processed = 0
         self.minute_wall = time.perf_counter()
         self.last_sw: List[float] = []
@@ -203,33 +217,42 @@ class SessionProcessor:
         return sorted((float(a), str(b)) for a, b in ev)
 
     # -- per frame
-    def process(self, t: float, results: List[Tuple[np.ndarray, np.ndarray]], hws: List[Tuple[int, int]],
-                latency_ms: float) -> None:
+    def build_people(self, results, hws):
+        """Per-camera features -> occlusion -> room coordinates -> teacher removed -> fused.
+        Returns (students, teacher). Used by process() and by validate_multicamera.py."""
         cfg = self.cfg
         views: List[List[PersonFeatures]] = []
         for cam, ((kps, scores), hw) in enumerate(zip(results, hws)):
             people = [p for p in (person_features(k, s, cfg, cam, hw) for k, s in zip(kps, scores)) if p]
             f02.estimate_occlusion(people)
-            f02.project(people, self.specs[cam]["h"] if cam < len(self.specs) else None)
+            rc = cfg.get("room", {})
+            f02.project(people, self.specs[cam]["h"] if cam < len(self.specs) else None,
+                        rc.get("calibration_pixel_sigma", 5.0), rc.get("seat_sigma_m", 0.15))
             if cam < len(self.specs) and self.specs[cam]["role"] == "aux":
                 for p in people:            # side views cannot judge "facing the board"
                     p.facing_front, p.yaw = None, None
                     p.occlusion = min(1.0, p.occlusion + 0.35)  # prefer front views unless clearly better
             views.append(people)
-
-        # Teacher (by position only), removed from student lists
         tcfg = cfg.get("teacher", {})
         teacher = f04.pick_teacher([p for v in views for p in v], tcfg.get("region"), tcfg.get("camera", 0))
         if teacher is not None:
             views = [[p for p in v if p is not teacher] for v in views]
-        for ev in self.teacher_det.update(t, teacher):
-            self._event(t, ev, "skeleton")
+        multi = len(views) > 1 and all(s["h"] is not None for s in self.specs[:len(views)])
+        people = f02.fuse(views, cfg.get("room", {}).get("fusion_radius_m", 0.45)) if multi else [p for v in views for p in v]
+        return people, teacher
+
+    def process(self, t: float, results: List[Tuple[np.ndarray, np.ndarray]], hws: List[Tuple[int, int]],
+                latency_ms: float) -> None:
+        cfg = self.cfg
+        people, teacher = self.build_people(results, hws)
+        # The teacher is always removed from the student counts. Their own behaviour is
+        # analysed only with explicit consent (disclosure rule R6).
+        if self.teacher_consent:
+            for ev in self.teacher_det.update(t, teacher):
+                self._event(t, ev, "skeleton")
         while self._ext_i < len(self.events_ext) and self.events_ext[self._ext_i][0] <= t:
             self._event(*self.events_ext[self._ext_i], "log")
             self._ext_i += 1
-
-        multi = len(views) > 1 and all(s["h"] is not None for s in self.specs[:len(views)])
-        people = f02.fuse(views, cfg.get("room", {}).get("fusion_radius_m", 0.45)) if multi else [p for v in views for p in v]
         self.fusion_acc.append(f02.fusion_stats(people))
         excl = cfg.get("accessibility", {}).get("exclude_regions") or []
 
@@ -251,7 +274,9 @@ class SessionProcessor:
                 h = tr.history[-1]
                 tr.history[-1] = (h[0], h[1], p.head_up, h[3])
             probs = f08.person_probabilities(p, cfg, thr)
-            onsets = self.actions.update(tr, t, count=(len(self.specs) == 1 or p.cam == 0))
+            # Actions are counted from the main camera only (multi-camera) and never for
+            # people in an accessibility-excluded area.
+            onsets = self.actions.update(tr, t, count=(len(self.specs) == 1 or p.cam == 0) and not p.excluded)
             hand_onsets += int(onsets["hand_raise"])
             head_up = Tracker.smoothed(tr, 2)
             states.append({
@@ -269,14 +294,17 @@ class SessionProcessor:
 
         self.agg.add_frame(t, states, latency_ms)
         self.consistency.add_frame(states)
-        self.sync.add_frame(t, states)
+        self.sync.add_frame(t, [s for s in states if not s["excluded"]])
         win = self.spatial.add_frame(t, states)
         if win:
             self._save_spatial(win)
 
         posture = [s for s in states if not s["excluded"]]
-        mean = lambda key: (float(np.mean([s[key] for s in posture if s.get(key) is not None]))
-                            if any(s.get(key) is not None for s in posture) and len(posture) >= self.min_group else None)
+        def mean(key):
+            # Class value for this frame only if at least k people were actually measured
+            # for this indicator (rule R1 applied per frame, before change points/responses).
+            vals = [s[key] for s in posture if s.get(key) is not None]
+            return float(np.mean(vals)) if len(vals) >= self.min_group else None
         cls = {"head_up": mean("p_head_up"), "facing_front": mean("p_facing"),
                "looking_down": mean("p_looking_down"), "movement": mean("movement")}
         self.response.add_frame(t, cls)
@@ -288,8 +316,13 @@ class SessionProcessor:
     def _event(self, t: float, kind: str, source: str):
         self.response.add_event(t, kind)
         self.teacher_events_minute += 1
-        self.con.execute("INSERT INTO event_log (session_id, t_s, event_type, source) VALUES (?,?,?,?)",
-                         (self.sid, t, kind, source))
+        if source == "skeleton":
+            self.teacher_kinds_minute[kind] = self.teacher_kinds_minute.get(kind, 0) + 1
+        # Event times detected from the teacher's own skeleton describe one person, so
+        # they stay in memory (for the class-level response summary) and are never stored.
+        if source != "skeleton":
+            self.con.execute("INSERT INTO event_log (session_id, t_s, event_type, source) VALUES (?,?,?,?)",
+                             (self.sid, t, kind, source))
 
     def next_interval(self, latency_ms: float, cls: Optional[Dict]) -> Tuple[float, float, bool]:
         share = cls.get("head_up") if cls else None
@@ -315,6 +348,7 @@ class SessionProcessor:
         c["hand_raises"] = c.get("act_hand_raise") if not c["insufficient"] else None
         c.update(self.teacher_det.minute_stats())
         c["teacher_events"] = self.teacher_events_minute
+        c["teacher_gesture_events"] = self.teacher_kinds_minute.get("teacher_gesture", 0)
         c.update(self.sampler.minute_stats())
         c.update(self.resolution.minute_stats())
         fa = [f for f in self.fusion_acc if f["occlusion_pct"] is not None]
@@ -337,9 +371,22 @@ class SessionProcessor:
             c[f"z_{k}"] = self.ewma[k].update(c.get(col))
             c[f"cusum_{k}"] = self.cusum[k].update(c.get(col))
 
+        # Disclosure control (src/ceapp/disclosure.py): nothing behavioural about fewer than
+        # k people is stored, and suppressed parts cannot be recovered by subtraction.
+        disclosure.suppress_minute(c, self.min_group, c.get("behaviour_people") or 0.0,
+                                   c.get("_excluded_people"), self.teacher_consent)
+        disclosure.suppress_zones(c, data["zones"], self.min_group)
+        # The front-to-back lag compares two zones: only if both zones are published.
+        if not {"front", "back"} <= disclosure.published_zones(data["zones"]):
+            c["sync_lag_back_s"] = None
+        disclosure.coarsen(c)
+        if c["insufficient"]:
+            self.suppressed_minutes.add(m)
+        self.spatial.note_minute(m)
         storage.save_minute(self.con, self.sid, m, data)
         self.minute_rows.append(c)
         self.fusion_acc, self.teacher_events_minute, self.processed = [], 0, 0
+        self.teacher_kinds_minute = {}
         self.minute_wall = time.perf_counter()
         if not quiet:
             msg = "insufficient data" if c["insufficient"] else (
@@ -355,8 +402,14 @@ class SessionProcessor:
             self._save_spatial(win)
         cp = self.cfg.get("changepoint", {})
         changes = []
+        # Time-window rule (R4): change points and response summaries use only
+        # minutes whose behaviour was published, so a hidden minute cannot be
+        # recovered as (segment mean x length) minus the published minutes.
+        hidden = self.suppressed_minutes
+        self.response.mask(lambda t: int(t // 60) in hidden)
         for ind in ("head_up", "facing_front", "looking_down", "movement"):
             ts, vals = self.bins.series(ind)
+            vals = [None if int(t // 60) in hidden else v for t, v in zip(ts, vals)]
             scale = 1.0 if ind == "movement" else 100.0
             min_delta = cp.get("min_delta_movement", 0.03) if ind == "movement" else cp.get("min_delta_pct", 8) / 100
             for ch in f10.detect_changes(ts, vals, cp.get("penalty_beta", 3.0), cp.get("min_segment_bins", 6),
@@ -372,7 +425,7 @@ class SessionProcessor:
         if key:
             per = {k: [r.get(k) for r in self.minute_rows if not r.get("insufficient")]
                    for k in ("facing_front_pct", "head_up_pct", "looking_down_pct", "movement", "hand_raises")}
-            f06.update_profile(self.con, key, per)
+            f06.update_profile(self.con, key, per, self.sid)
         self.tracker.reset()
         return {"change_points": changes, "responses": resp}
 
@@ -383,23 +436,32 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
         quiet: bool = False, sim=None) -> int:
     """Process a source and return the new session id."""
     specs = camera_specs(cfg)
+    # Network cameras must be listed explicitly (privacy.approved_camera_hosts) and be
+    # on the private local network; nothing is allowed automatically from a URL.
+    approved = cfg["privacy"].get("approved_camera_hosts") or []
+    cam_hosts = netaudit.check_camera_inputs([s["input"] for s in specs], approved)
+    approved_ips = netaudit.resolve_hosts(cam_hosts)
     if cfg["privacy"]["block_network"]:
-        allowed = [urlparse(s["input"]).hostname for s in specs
-                   if isinstance(s["input"], str) and "://" in s["input"]]
-        privacy.enable([h for h in allowed if h])  # approved IP cameras only
+        # Second line of defence only; the first is the operating system
+        # (docs/offline_deployment.md).
+        privacy.enable(cam_hosts + sorted(approved_ips))
 
     pose = build_pose(cfg, project_path(cfg["model"]["models_dir"]), sim)
     if frames is None:
-        frames, source_kind = open_sources([s["input"] for s in specs])
+        frames, source_kind = open_sources([s["input"] for s in specs], [s["time_offset_s"] for s in specs])
 
     con = storage.connect(project_path(cfg["storage"]["database"]))
     purged = storage.purge_older_than(con, cfg["privacy"].get("retention_days"))
+    fixed = disclosure.sanitize_database(con, cfg["privacy"]["min_group_size"])
+    if fixed and not quiet:
+        print(f"Privacy: re-suppressed {fixed} stored value(s) written by an older version.")
     if purged and not quiet:
         print(f"Retention policy: deleted {purged} old session(s).")
     settings = {k: cfg.get(k) for k in ("features", "zones", "context", "baseline", "spatial", "sampling",
                                          "resolution", "changepoint", "uncertainty", "accessibility")}
     settings["min_group_size"] = cfg["privacy"]["min_group_size"]
     settings["cameras"] = len(specs)
+    settings["teacher_consent"] = bool(cfg.get("teacher", {}).get("consent", False))
     sid = storage.start_session(con, cfg["source"]["label"], source_kind or "unknown", pose.name, pose.device, settings)
 
     proc = SessionProcessor(cfg, con, sid, specs)
@@ -417,8 +479,12 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
             while t >= (minute + 1) * 60:
                 proc.flush_minute(minute, quiet)
                 minute += 1
+                _network_audit(approved_ips, cfg)
             t0 = time.perf_counter()
-            results = [pose(fr, t=t, cam=i, scale=scale, tiles=tiles) if pose.name == "synthetic" else
+            # simulator: camera i's frame is the one captured at t + offset_i (what
+            # open_sources does for real files)
+            results = [pose(fr, t=t + specs[i]["time_offset_s"], cam=i, scale=scale, tiles=tiles)
+                       if pose.name == "synthetic" else
                        pose(fr, scale=scale, tiles=tiles) for i, fr in enumerate(frame_list)]
             latency_ms = (time.perf_counter() - t0) * 1000
             cls = proc.process(t, results, [fr.shape[:2] for fr in frame_list], latency_ms)
@@ -445,6 +511,21 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
     if not quiet and summary:
         print(f"Change points found: {len(summary['change_points'])} | response summaries: {len(summary['responses'])}")
     return sid
+
+
+class NetworkViolation(RuntimeError):
+    pass
+
+
+def _network_audit(approved_ips, cfg) -> None:
+    """Ask the OS for every socket this process holds (also native ones) once a minute."""
+    if not cfg["privacy"].get("audit_connections", True) or psutil is None:
+        return
+    found = netaudit.audit(approved_ips)
+    if found["violation"]:
+        raise NetworkViolation(
+            "Stopped: the operating system reports a network connection that is neither local nor an "
+            f"approved classroom camera: {found['violation']}. See docs/offline_deployment.md.")
 
 
 def _show_preview(frame, kps, scores, cfg) -> None:

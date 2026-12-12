@@ -6,14 +6,14 @@ cd "$(dirname "$0")"
 echo "== Checking your computer =="
 echo "Chip: $(uname -m)   (arm64 = Apple Silicon, x86_64 = Intel)"
 
-# The Mac's built-in Python 3.9 is too old. Look for 3.12 or 3.11.
+# The Mac's built-in Python 3.9 is too old. Look for 3.12 or 3.13 (3.11 is too old for numpy 2.5).
 PY=""
-for c in python3.12 python3.11 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.11 /usr/local/bin/python3.12 /usr/local/bin/python3.11; do
+for c in python3.12 python3.13 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3.13 /usr/local/bin/python3.12 /usr/local/bin/python3.13; do
   if command -v "$c" >/dev/null 2>&1; then PY="$c"; break; fi
 done
 if [ -z "$PY" ]; then
   echo
-  echo "Python 3.11 or 3.12 was not found."
+  echo "Python 3.12 or 3.13 was not found."
   echo "Install it from https://www.python.org/downloads/macos/ (choose 3.12),"
   echo "or with Homebrew:  brew install python@3.12"
   echo "Then run ./setup_mac.sh again."

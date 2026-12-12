@@ -36,12 +36,14 @@ class _ZoneShares:
         self.sums = defaultdict(float)
         self.n = defaultdict(float)
         self.people = []
+        self.posture_people = []
         self.hands = 0
         self.move_sum, self.move_n = 0.0, 0
 
     def add_frame(self, states: List[Dict]):
         self.people.append(len(states))
         posture = [s for s in states if not s.get("excluded")]
+        self.posture_people.append(len(posture))
         for key, pk in PROB_KEYS.items():
             vals = [s[pk] for s in posture if s.get(pk) is not None]
             if vals:
@@ -51,15 +53,19 @@ class _ZoneShares:
         if ups:
             self.sums["upright"] += sum(ups) / len(ups)
             self.n["upright"] += 1
-        self.hands += sum(int(s.get("hand_onset", 0)) for s in states)
-        mv = [s["movement"] for s in states if s.get("movement") is not None]
+        # Accessibility-excluded people count only towards presence, never behaviour.
+        self.hands += sum(int(s.get("hand_onset", 0)) for s in posture)
+        mv = [s["movement"] for s in posture if s.get("movement") is not None]
         self.move_sum += sum(mv)
         self.move_n += len(mv)
 
     def result(self, min_group: int) -> Dict:
         pm = float(np.mean(self.people)) if self.people else 0.0
-        ok = pm >= min_group
-        out = {"people_mean": round(pm, 2), "insufficient": int(not ok)}
+        ppm = float(np.mean(self.posture_people)) if self.posture_people else 0.0
+        # Shares describe the posture subset (not accessibility-excluded); it must meet k too.
+        # Behaviour describes the posture subset (not accessibility-excluded); it must meet k.
+        ok = ppm >= min_group
+        out = {"people_mean": round(pm, 2), "insufficient": int(not ok), "behaviour_people": round(ppm, 2)}
         for k in ("facing_front", "head_up", "looking_down", "upright"):
             out[f"{k}_pct"] = round(100 * self.sums[k] / self.n[k], 1) if ok and self.n[k] else None
         out["hand_raises"] = self.hands if ok else None
@@ -98,7 +104,8 @@ class MinuteAggregator:
             self.zones[z].add_frame([s for s in states if s["zone"] == z])
         posture = [s for s in states if not s.get("excluded")]
         for key, pk in PROB_KEYS.items():
-            self.prob[key].add_frame([s.get(pk) for s in posture])
+            self.prob[key].max_people = max(self.prob[key].max_people, len(posture))
+            self.prob[key].add_frame([s.get(pk) for s in posture], [s.get("tid") for s in posture])
         for s in states:
             self.person_frames += 1
             self.excluded += int(bool(s.get("excluded")))
@@ -124,6 +131,9 @@ class MinuteAggregator:
             if ok:
                 res[f"{key}_pct"] = r["pct"]
                 res[f"{key}_ci_low"], res[f"{key}_ci_high"] = r["ci_low"], r["ci_high"]
+                if key == "head_up":
+                    res["ci_method"] = r["ci_method"]
+                    res["id_fragmentation"] = r.get("fragmentation")
             res.setdefault("uncertain", 0)
             res["uncertain"] = int(res["uncertain"] or (r["uncertain"] if ok else 0))
         shares = []
@@ -140,6 +150,7 @@ class MinuteAggregator:
             "upright_measurable_pct": round(100 * self.upright_measurable / self.upright_total, 1) if self.upright_total else None,
             "unknown_pct": round(float(np.mean(unknown)), 1) if unknown else None,
             "excluded_pct": round(100 * self.excluded / self.person_frames, 1) if self.person_frames else None,
+            "_excluded_people": self.excluded / self.frames if self.frames else 0.0,
             "latency_ms_mean": round(float(np.mean(self.latency)), 1) if self.latency else None,
             "latency_ms_p95": round(float(np.percentile(self.latency, 95)), 1) if self.latency else None,
             "sync_peak": round(min(max(shares), 1.0), 3) if ok and shares else None,

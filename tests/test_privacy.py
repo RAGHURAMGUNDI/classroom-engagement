@@ -87,7 +87,7 @@ def test_database_has_no_per_person_data(tmp_path):
     con = sqlite3.connect(tmp_path / "d.db")
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     allowed = {"sessions", "minutes", "zone_minutes", "response_events", "change_points", "spatial_windows",
-               "spatial_cells", "event_log", "baseline_profiles", "sqlite_sequence"}
+               "spatial_cells", "event_log", "baseline_contrib", "sqlite_sequence"}
     assert tables <= allowed, tables - allowed
     cols = {r[1] for t in tables - {"sqlite_sequence"} for r in con.execute(f"PRAGMA table_info({t})")}
     for bad in ("tid", "track", "person", "keypoint", "x", "y", "face", "image", "name", "identity"):

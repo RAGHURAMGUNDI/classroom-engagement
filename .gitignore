@@ -5,6 +5,7 @@ outputs/*
 !outputs/.gitkeep
 models/*
 !models/README.md
+!models/CHECKSUMS.json
 *.mp4
 *.avi
 *.mov
@@ -25,3 +26,17 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 .env
+
+# SQLite side files and local secrets (review issue 8)
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+.streamlit/secrets.toml
+# any media or keypoint dumps, wherever they are
+*.npy
+*.npz
+*.pkl
+*.webm
+*.h264
+*.ts

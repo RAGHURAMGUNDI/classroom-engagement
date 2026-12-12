@@ -15,6 +15,7 @@ import streamlit as st
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from ceapp import disclosure, storage  # noqa: E402
 from ceapp.config import load_config, project_path  # noqa: E402
 from ceapp.indicators import INDICATORS, QUALITY  # noqa: E402
 
@@ -32,8 +33,10 @@ min_group = cfg["privacy"]["min_group_size"]
 def load(db: str):
     if not Path(db).exists():
         return pd.DataFrame(), pd.DataFrame(), pd.DataFrame()
-    from ceapp.storage import connect
-    con = connect(Path(db))  # also adds any new columns to an older database
+    con = storage.connect(Path(db))  # also adds any new columns to an older database
+    # Everything shown or exported has passed small-group suppression, also for
+    # databases written by an older version.
+    disclosure.sanitize_database(con, min_group)
     s = pd.read_sql("SELECT * FROM sessions ORDER BY started_at DESC", con)
     m = pd.read_sql("SELECT * FROM minutes ORDER BY session_id, minute", con)
     z = pd.read_sql("SELECT * FROM zone_minutes ORDER BY session_id, minute", con)
@@ -321,14 +324,22 @@ with tab_quality:
             st.markdown(f"- **{k}**: {v}")
 
 with tab_about:
+    st.markdown("**Kinds of number.** *Measurement*: a fixed geometric rule on body points. *Derived*: a statistic "
+                "of measurements. *Inferred*: depends on an interpretation step (an inferred phase or a recognised "
+                "activity pattern) and is a hypothesis until checked against human observers.")
     for key, d in INDICATORS.items():
-        st.markdown(f"#### {d['label']}  \n*{d['unit']}*")
+        st.markdown(f"#### {d['label']}  \n*{d['unit']}* · **{d['kind']}**")
         st.markdown(f"**How it is calculated:** {d['how']}")
         st.markdown(f"**What it does NOT mean:** {d['not']}")
     st.markdown("---\nAll thresholds live in `config.yaml` and are starting guesses until checked against "
                 "human observer ratings.")
 
 with tab_export:
+    st.caption("Exports contain only the stored class-level values, after the same small-group "
+               "suppression as the database (cells for fewer than the minimum group are empty).")
+    st.caption("Column names are database identifiers (e.g. head_up_pct = 'head raised' share); see the "
+               "'What the numbers mean' tab and docs/indicators.md for definitions. None of them measures "
+               "attention, engagement or learning.")
     st.download_button("Download per-minute numbers (CSV)", m.drop(columns=["session_id"]).to_csv(index=False),
                        file_name=f"session_{sid}_minutes.csv", mime="text/csv")
     st.download_button("Download zone numbers (CSV)", z.drop(columns=["session_id"]).to_csv(index=False),
@@ -337,10 +348,8 @@ with tab_export:
     st.markdown("**Delete this session** (cannot be undone).")
     if st.checkbox("I want to delete this session"):
         if st.button("Delete now", type="primary"):
-            con = sqlite3.connect(str(db_path))
-            con.execute("PRAGMA foreign_keys = ON")
-            con.execute("DELETE FROM sessions WHERE id=?", (int(sid),))
-            con.commit()
+            con = storage.connect(db_path)
+            storage.delete_session(con, int(sid))   # cascades to every table, then VACUUM
             con.close()
             load.clear()
             st.success("Deleted.")

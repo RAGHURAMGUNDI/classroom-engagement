@@ -18,7 +18,7 @@ such as Slurm. If GPUs only appear on compute nodes, run the steps below inside 
 ```bash
 git clone https://github.com/RAGHURAMGUNDI/classroom-engagement.git
 cd classroom-engagement
-python3.12 -m venv .venv && source .venv/bin/activate     # or a conda env with Python 3.11/3.12
+python3.12 -m venv .venv && source .venv/bin/activate     # or a conda env with Python 3.12/3.13
 pip install -r requirements.txt
 pip uninstall -y onnxruntime
 pip install onnxruntime-gpu==1.29.0                       # must match the server's CUDA; check the

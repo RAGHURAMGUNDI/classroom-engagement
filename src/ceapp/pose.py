@@ -9,7 +9,7 @@ COCO-17 order: 0 nose, 1 left eye, 2 right eye, 3 left ear, 4 right ear,
 9 left wrist, 10 right wrist, 11 left hip, 12 right hip, 13-16 knees/ankles.
 
 Backends:
-- RTMLibPose: real models (RTMPose / RTMO from OpenMMLab, Apache-2.0) run
+- RTMLibPose: real models (RTMPose / RTMO from OpenMMLab; see docs/licences.md) run
   locally with ONNX Runtime. Model files are downloaded once by
   download_models.py and then loaded from the local models/ folder.
 - SyntheticPose (in simulate.py): simulated classroom for tests, validation
@@ -25,7 +25,8 @@ import numpy as np
 
 BASE = "https://download.openmmlab.com/mmpose/v1/projects"
 
-# Model files for each preset. All Apache-2.0 licensed (RTMPose, RTMO, YOLOX).
+# Model files for each preset. Code Apache-2.0 (OpenMMLab); the weights carry training-data terms,
+# some non-commercial: see docs/licences.md.
 PRESETS: Dict[str, Dict] = {
     "lightweight": {
         "kind": "two_stage",

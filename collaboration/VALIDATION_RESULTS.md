@@ -1,0 +1,124 @@
+# Validation results
+
+Results are grouped by where the data comes from, and every table says which group it belongs to:
+
+- **SIMULATED**: the built-in simulator. It shares the methods' assumptions, so these are implementation checks.
+- **STAND-IN MODELS**: tiny ONNX files with the real models' inputs and outputs but fixed outputs. They test the decoding chain only.
+- **REAL**: approved classroom video. **There are no real results yet.** No real classroom video has been
+  processed, and the real checkpoints have not been run, because the model hosts are blocked from the
+  development workspace.
+
+Round 1, branch `dev/round-1-audit`, 12 Dec 2026. Environment: Linux x86_64, Python 3.13, onnxruntime 1.29.0.
+
+## 1. Automated tests
+
+| Suite | Result |
+|---|---|
+| `python -m pytest -q` (all) | **103 passed** (was 55 before round 1) |
+| Privacy, disclosure and offline tests inside a network namespace with no network (`unshare -rn`, loopback only) | 23 passed, 1 skipped (the UDP-route probe skips when there is no IPv4 route, as intended) |
+| `deploy/check_offline.py` inside the namespace | `OFFLINE: OK` (Python sockets, DNS and native curl all blocked) |
+| `audit_privacy.py` on a simulated 4-minute session | no violations |
+| `audit_licences.py` (project dependency closure, 49 packages) | 0 forbidden, 0 to review |
+| `python -m compileall` | OK |
+| GitHub Actions CI | workflow added in this round. **The first run happens after the push; its result is not known when this file was written** |
+
+## 2. Feature checks, SIMULATED (`validate_research_features.py`, 25 checks)
+
+**25/25 passed** in about 11 minutes. The full table is in `docs/validation_report.md`. Changes from the previous
+report:
+
+- F1 (phase accuracy 0.80) and F5 (action accuracy 1.00) are now marked **CIRCULAR**.
+- F4 runs with `teacher.consent: true`, and `n/a` now counts as a fail. Results: slide-change response +11.7 points
+  (p = 0.005); no false finding after gestures (p = 0.82); 30/30 gestures detected.
+- F8 now tests the actual estimator. Coverage is 0.93, 0.96 and 0.99 for N = 8, 15, 30 with id fragmentation 1, 2, 4.
+- F2 adds a new check: count bias with 5 px calibration error is +0.00, down from +7.0 with the old fusion.
+- F10: 0.99 of 15-point shifts are found; false changes per lecture fell from 0.10 to 0.00 with the
+  autocorrelation-aware penalty.
+
+## 3. Uncertainty coverage, SIMULATED (`validate_uncertainty.py --reps 1000`)
+
+The simulated students have different propensities, and their frames are strongly persistent (logit AR(1),
+ρ = 0.97 at 2 fps). The target is 95% coverage. Only sampling error is modelled; pose misclassification is not.
+
+| N students | id fragmentation | Wilson, old: coverage / width | Cluster, no correction | **Cluster + fragmentation correction (current)** |
+|---|---|---|---|---|
+| 5 | 1 | 1.000 / 0.62 | 0.939 / 0.46 | **0.939 / 0.46** |
+| 5 | 4 | 1.000 / 0.62 | 0.752 / 0.21 | **0.971 / 0.55** |
+| 8 | 2 | 1.000 / 0.54 | 0.870 / 0.23 | **0.953 / 0.37** |
+| 15 | 1 | 1.000 / 0.42 | 0.945 / 0.23 | **0.945 / 0.23** |
+| 15 | 4 | 1.000 / 0.42 | 0.753 / 0.12 | **0.976 / 0.27** |
+| 30 | 1 | 1.000 / 0.32 | 0.926 / 0.15 | **0.926 / 0.15** |
+| 30 | 4 | 1.000 / 0.32 | 0.738 / 0.09 | **0.977 / 0.18** |
+
+What the table shows:
+
+- The old interval was conservative, not too narrow: it covered every time, at 1.4–3.5× the width needed.
+- Ignoring track fragmentation would give false confidence (coverage 0.74).
+- The current method covers 0.93–0.98. It is slightly low at N = 30 without fragmentation (0.926).
+
+## 4. Multi-camera stress test, SIMULATED (`validate_multicamera.py`, 3 min × 2 seeds per scenario)
+
+Every frame goes through the app's full path (features → occlusion → calibrated room coordinates → teacher removed →
+fusion), and the result is matched to the simulated seats within 1 m. The simulator assumes a flat floor and a
+fixed seated height, so these numbers are an upper bound on real performance.
+
+| Scenario | Recall | Duplicates /100 | Count bias | Location median / p90 (m) |
+|---|---|---|---|---|
+| 1 camera, 6×6 | 1.000 | 0.04 | −0.01 | 0.03 / 0.09 |
+| 2 cameras, ideal | 1.000 | 0.04 | +0.02 | 0.03 / 0.09 |
+| 2 cameras, calibration error 5 px | 1.000 | 0.06 | **+0.02** (old fusion: +7.01) | 0.12 / 0.31 |
+| 2 cameras, calibration error 15 px | 0.901 | 6.73 | **+2.56** (old: +21.84) | 0.35 / 0.74 |
+| 2 cameras, calibration error 30 px | 0.726 | 20.75 | +5.83 (old: +27.19) | 0.47 / 0.76 |
+| 2 cameras, 15 px, only 4 calibration points | 0.862 | 6.75 | +2.56 | 0.38 / 0.72 |
+| side camera 1.5 s late, not corrected | 1.000 | 0.06 | +0.02 | 0.03 / 0.09 |
+| side camera 1.5 s late, corrected | 1.000 | 0.04 | +0.01 | 0.03 / 0.09 |
+| jitter 0–0.5 s | 1.000 | 0.04 | +0.00 | 0.03 / 0.09 |
+| side camera sees 60% of room | 1.000 | 0.04 | +0.02 | 0.03 / 0.09 |
+| 1 camera, dense 10×9, heavy occlusion | 0.945 | 0.03 | −4.94 | 0.03 / 0.08 |
+| 2 cameras, dense 10×9, heavy occlusion | 0.998 | 0.05 | −0.07 | 0.03 / 0.08 |
+| dense + 15 px + 1.5 s not corrected | 0.887 | 16.34 | +6.84 (old: +23.35) | 0.27 / 0.48 |
+
+The "old" figures come from the same scenarios run with the previous greedy 0.45 m fusion, before it was replaced
+in this round.
+
+**Honest reading of the table:**
+
+- Calibration error is the main risk for double counting. Fusion is now robust at 5 px but still overcounts at
+  15–30 px. Hence the advice to use 6 or more calibration points and check the leave-one-out error.
+- Camera latency barely changed posture agreement *in this simulator*, because simulated students hold a posture
+  for 6–30 s and most posture comes from the front view. Real fast actions will be more sensitive, so latency
+  still needs correcting on real video.
+- Offset estimation (`estimate_camera_offsets.py --simulate`) recovered true offsets of 0, 0.75 and 1.5 s exactly
+  at 0.25 s resolution. Peak correlations were low (0.25–0.29), but the peaks were sharp (second-best ratio
+  ≈ 0.2). The simulator cannot produce a negative latency.
+
+## 5. Change-point false alarms under autocorrelation, SIMULATED
+
+Each cell is 100 series of 270 bins, with innovation SD 0.03 and a 15-point shift for the detection rate.
+
+| Lag-1 autocorrelation ρ | False changes per series, old → new | Detection, old → new |
+|---|---|---|
+| 0.0 | 0.00 → 0.00 | 1.00 → 1.00 |
+| 0.6 | 0.10 → 0.02 | 0.99 → 0.98 |
+| 0.8 | 1.74 → 0.86 | 0.91 → 0.90 |
+| 0.9 | 5.20 → 3.99 | 0.86 → 0.81 |
+
+The method is better but **still not adequate for ρ ≥ 0.8**. This is listed as an open item in the roadmap.
+
+## 6. Pose model I/O, STAND-IN MODELS (`verify_pose_backend.py --contract-only --all`)
+
+- All shape checks pass through the real rtmlib 0.0.16 and onnxruntime 1.29 code path, for YOLOX (1, N, 5),
+  RTMPose SimCC (1, 17, 384) / (1, 17, 512), and RTMO (1, N, 5) / (1, N, 17, 3).
+- The decoded coordinates land on the expected image pixels, with the letterbox ratio, the half-resolution
+  rescale and tiling all accounted for (`tests/test_pose_contract.py`).
+- Timings from stand-in models say nothing about the real models.
+- Dependency resolution for macOS 14 arm64 works with Python 3.12 and 3.13 (46 wheels) and fails with 3.11
+  (numpy 2.5.3).
+
+## 7. REAL data
+
+None yet. Next steps:
+
+1. `python verify_pose_backend.py --all` on an M-series Mac, or the manual CI job, to get real model
+   shapes, timing, and CPU vs CoreML agreement.
+2. After ethics approval, the protocol in `docs/validation_protocol.md`.

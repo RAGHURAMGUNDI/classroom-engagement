@@ -32,6 +32,27 @@ def robust_sigma(x: np.ndarray) -> float:
     return float(max(np.median(np.abs(d - np.median(d))) * 1.4826 / math.sqrt(2), 1e-6))
 
 
+def noise_model(x: np.ndarray, window: int = 13):
+    """(marginal noise SD, lag-1 autocorrelation) of x around a running median.
+
+    The running median follows level shifts, so the residuals are mostly noise.
+    Minute-to-minute class signals are autocorrelated; ignoring that makes a
+    Gaussian change-point penalty far too small (review issue 6).
+    """
+    x = np.asarray(x, float)
+    n = len(x)
+    if n < 5:
+        return robust_sigma(x), 0.0
+    h = max(1, min(window, n) // 2)
+    med = np.array([np.median(x[max(0, i - h): i + h + 1]) for i in range(n)])
+    r = x - med
+    sd = float(max(np.median(np.abs(r - np.median(r))) * 1.4826, robust_sigma(x), 1e-6))
+    rc = r - r.mean()
+    den = float(np.sum(rc * rc))
+    rho = float(np.sum(rc[1:] * rc[:-1]) / den) if den > 0 else 0.0
+    return sd, float(min(max(rho, 0.0), 0.95))
+
+
 def pelt(x: np.ndarray, penalty: float, min_size: int = 3) -> List[int]:
     """Indices where a new segment starts (excluding 0). Gaussian mean-change cost."""
     x = np.asarray(x, float)
@@ -80,8 +101,10 @@ def detect_changes(times: List[float], values: List[Optional[float]], beta: floa
     t, v = t[ok], v[ok]
     if len(v) < 2 * min_size:
         return []
-    sigma = robust_sigma(v)
-    cps = pelt(v, beta * sigma * sigma * math.log(len(v)), min_size)
+    sigma, rho = noise_model(v, 2 * min_size + 1)
+    # long-run variance factor (1 + rho) / (1 - rho) for AR(1)-like noise
+    lr = (1 + rho) / (1 - rho)
+    cps = pelt(v, beta * lr * sigma * sigma * math.log(len(v)), min_size)
     while True:  # drop the weakest change below the bar, then re-measure, until all pass
         bounds = [0] + cps + [len(v)]
         stats = []

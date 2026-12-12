@@ -1,11 +1,23 @@
 """Plain-language definitions shown in the dashboard and README.
 
-Each entry: label, unit, how it is calculated, and what it does NOT mean.
+Each entry: label, unit, how it is calculated, what it does NOT mean, and its kind:
+
+- "measurement": computed directly from body keypoints by a fixed geometric rule
+  (still subject to pose-model errors, but no assumption about the lesson);
+- "derived": a statistic of measurements (change vs baseline, co-variation);
+- "inferred": depends on an interpretation step (an inferred teaching phase, or an
+  activity recognised from a pattern). Shown with a warning in the dashboard.
+
+Labels describe what is observed (head raised, arm raised), never mental states
+(attention, interest, engagement, understanding).
 """
+
+MEASUREMENT, DERIVED, INFERRED = "measurement", "derived", "inferred"
 
 INDICATORS = {
     "facing_front_pct": {
-        "label": "Facing the front",
+        "kind": "measurement",
+        "label": "Head oriented to the front camera",
         "unit": "% of visible students",
         "how": "Nose roughly centred between the ears (or shoulders), so the head points towards the camera "
                "placed near the board. Smoothed over 10 s per person, then averaged across the class for each minute.",
@@ -13,20 +25,23 @@ INDICATORS = {
                "something else, or look away while thinking hard.",
     },
     "head_up_pct": {
-        "label": "Head up",
+        "kind": "measurement",
+        "label": "Head raised (nose above shoulders)",
         "unit": "% of visible students",
         "how": "Nose at least 0.45 shoulder-widths above the shoulder line (config: head_up_ratio).",
         "not": "Head up does not mean listening. The threshold depends on camera height and needs calibration.",
     },
     "looking_down_pct": {
-        "label": "Looking down",
+        "kind": "measurement",
+        "label": "Head lowered (nose near shoulders)",
         "unit": "% of visible students",
         "how": "The opposite of head up: nose close to the shoulder line.",
         "not": "Looking down is often note-taking. The camera cannot tell writing, reading, a laptop or a phone apart, "
                "and this is not a sign of disengagement.",
     },
     "upright_pct": {
-        "label": "Upright posture",
+        "kind": "measurement",
+        "label": "Torso near vertical",
         "unit": "% of students whose hips are visible",
         "how": "Shoulder-to-hip line within 20° of vertical. Only measured when hips are visible (see the "
                "'upright measurable' figure in Data quality); desks usually hide them.",
@@ -34,19 +49,22 @@ INDICATORS = {
                "are hard to tell apart in 2D.",
     },
     "hand_raises": {
-        "label": "Hand raises",
+        "kind": "measurement",
+        "label": "Arm-raise events (wrist above nose)",
         "unit": "count per minute",
         "how": "A wrist above the nose with the elbow above the shoulder, held for at least 1 s. Counted once per raise.",
         "not": "Stretching can look like a hand raise. A low count can simply mean the lecture had no questions.",
     },
     "movement": {
-        "label": "Movement",
+        "kind": "measurement",
+        "label": "Upper-body movement",
         "unit": "shoulder-widths per second",
         "how": "Average movement of upper-body points between analysed frames, scaled by body size.",
         "not": "More movement is not restlessness by default; writing, turning pages and discussion all move.",
     },
     "sync_peak": {
-        "label": "Synchrony (peak)",
+        "kind": "derived",
+        "label": "Simultaneous head-direction changes (peak share)",
         "unit": "share of students, 0 to 1",
         "how": "Largest share of visible students whose head direction (up/down) flipped within the same 3 s window "
                "during the minute, e.g. many looking up at a new slide.",
@@ -57,7 +75,8 @@ INDICATORS = {
 # Research features (F1-F10). Shown in "What the numbers mean".
 INDICATORS.update({
     "phase_consistent_pct": {
-        "label": "Phase-consistent posture (F1)",
+        "kind": "inferred",
+        "label": "Posture matching the phase pattern (F1, depends on phase)",
         "unit": "% of students",
         "how": "Share of students whose posture fits the current lecture phase: lecture = head up and facing the "
                "board; individual work = head down; discussion = turned to peers; Q&A = head up. Phase comes from the "
@@ -65,6 +84,7 @@ INDICATORS.update({
         "not": "An inferred phase is a guess. Low consistency can mean the phase was misread, not that students drifted.",
     },
     "occlusion_pct": {
+        "kind": "measurement",
         "label": "Occlusion (F2)",
         "unit": "% of upper body hidden, on average",
         "how": "How much of each person's upper-body box is covered by someone nearer the camera. With several "
@@ -72,20 +92,23 @@ INDICATORS.update({
         "not": "High occlusion lowers data quality; it says nothing about the hidden students.",
     },
     "sync_head_q": {
-        "label": "Group synchrony Q (F3)",
+        "kind": "derived",
+        "label": "Head-state co-variation Q (F3)",
         "unit": "0 to 1",
         "how": "Variance-ratio synchrony index on each student's head-up probability over the minute, "
                "for students tracked through most of it. 1 = everyone changes together.",
         "not": "Shared reactions can come from anything (a noise, a joke, a slide). Q does not say they were helpful.",
     },
     "writing_pct": {
-        "label": "Writing-like activity (F5)",
+        "kind": "inferred",
+        "label": "Head-down with small wrist motion (F5)",
         "unit": "% of student-frames",
         "how": "3-second windows with head down most of the time, a wrist near the desk, and small steady wrist motion.",
         "not": "Typing, drawing and fidgeting with a pen can look the same.",
     },
     "z_head_up": {
-        "label": "Head up vs recent level (F6)",
+        "kind": "derived",
+        "label": "Head raised vs this session's recent level (F6)",
         "unit": "z-score",
         "how": "Exponentially weighted baseline of this class during this session; values beyond +/-3 are unusual "
                "for this class right now.",
@@ -109,3 +132,14 @@ QUALITY = {
     "scale_avg": "Frame scale used for pose estimation (1 = full size) (F9).",
     "tiling_pct": "Share of frames where the person detector ran on tiles to find small people (F9).",
 }
+
+INDICATORS["phase"] = {
+    "kind": INFERRED,
+    "label": "Teaching phase (inferred unless a schedule is given)",
+    "unit": "lecture / individual work / discussion / Q&A / transition",
+    "how": "From the instructor's schedule (phase_source = schedule) or, otherwise, inferred from class-level posture "
+           "with transparent rules (phase_source = inferred).",
+    "not": "An inferred phase is a hypothesis built from the same posture data it is later used to interpret. It is "
+           "evaluated only against independent observer annotations (evaluate_phases.py).",
+}
+assert all(d.get("kind") in (MEASUREMENT, DERIVED, INFERRED) for d in INDICATORS.values())

@@ -28,8 +28,16 @@ model:
   models_dir: "models"
 
 privacy:
-  # Block all outgoing internet connections from this program while it runs.
+  # The real protection is the operating system: run offline as described in
+  # docs/offline_deployment.md. The two settings below are extra checks inside the app.
+  # Python-level guard: blocks Python sockets to anything but localhost/approved cameras.
   block_network: true
+  # Once a minute, ask the OS for ALL sockets of this program (also FFmpeg/ONNX native
+  # code) and stop if any is neither local nor an approved camera.
+  audit_connections: true
+  # IP cameras on the classroom's local network that may be opened (IP or LAN hostname).
+  # Nothing is allowed automatically from a camera URL. Example: ["192.168.1.50"]
+  approved_camera_hosts: []
   # Hide any number based on fewer people than this (class and each zone).
   min_group_size: 5
   # Students expected in the room (optional). Used only to show coverage %.
@@ -93,7 +101,12 @@ cameras: []
 
 room:
   room_points: null        # calibration for a single camera (same format as above)
-  fusion_radius_m: 0.45    # views closer than this from different cameras = same person
+  fusion_radius_m: 0.45    # used only when position uncertainty is unknown
+  # Pixel error of the floor calibration + seat guess, propagated to metres for
+  # matching people between cameras. Measure it with calibration_report() using
+  # 6+ calibration points (leave-one-out error).
+  calibration_pixel_sigma: 5.0
+  seat_sigma_m: 0.15
   front_until_m: null      # zones by distance from the board when calibrated
   middle_until_m: null
   width_m: null            # room size, for the spatial grid when calibrated
@@ -121,6 +134,10 @@ synchrony:
 teacher:
   region: null             # [x0, y0, x1, y1] (0..1) of camera `camera` where the teacher stands
   camera: 0
+  # The teacher is one identifiable person. Their presence, movement and gesture
+  # times are analysed only with their written consent. Without it the teacher is
+  # only removed from the student counts (docs/privacy.md, rule R6).
+  consent: false
   events_csv: null         # optional log: time_s,event (e.g. slide_change, question)
   gesture_seconds: 0.5
   walk_speed: 0.6          # shoulder-widths per second
@@ -129,7 +146,7 @@ response:
   post_s: 20
   lag_s: 2
   n_null: 200              # random time points for the permutation test
-  min_events: 3
+  min_events: 8           # fewer events give meaningless bootstrap intervals
 
 # F5: temporal action recognition
 actions:
