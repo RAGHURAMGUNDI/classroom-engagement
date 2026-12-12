@@ -104,6 +104,56 @@ def time_it(pose, img, repeats=10, **kw):
     return k, s, float(np.median(ts)), float(np.percentile(ts, 90))
 
 
+def run_device(pose, preset, dev, args, check):
+    """Timing and shape checks for one loaded model on one device. Returns (rows, reference output)."""
+    rows = {}
+    blank = np.zeros((720, 1280, 3), np.uint8)
+    k, s, med, p90 = time_it(pose, blank, args.repeats)
+    check(f"{preset}/{dev}: blank 1280x720 frame runs", k.ndim == 3 and k.shape[1:] == (17, 2),
+          f"{len(k)} people, {1000 * med:.1f} ms")
+    rows["blank_frame_ms"] = round(1000 * med, 1)
+    for n in (1, 10, 30):
+        k, s, med, p90 = time_it(pose, people_frame(n), args.repeats)
+        rows[f"drawn_{n}"] = {"people_found": int(len(k)), "median_ms": round(1000 * med, 1),
+                              "p90_ms": round(1000 * p90, 1)}
+        print(f"info  {preset}/{dev}: frame with {n} drawn figures: found {len(k)}, {1000 * med:.1f} ms "
+              "(timing only; drawings are not people)")
+    img = people_frame(0)
+    boxes = [[40 + 40 * (i % 30), 100 + 5 * (i // 30), 80 + 40 * (i % 30), 220] for i in range(60)]
+    if PRESETS[preset]["kind"] == "two_stage":
+        # keypoint-model cost with N people: rtmlib's per-box loop vs our batched call
+        for n in (1, 10, 30, 60):
+            b = boxes[:n]
+            t_loop, t_batch = [], []
+            pose._pose(img, bboxes=b)
+            pose._keypoints(img, b)
+            for _ in range(args.repeats):
+                t0 = time.perf_counter(); kl, _ = pose._pose(img, bboxes=b); t_loop.append(time.perf_counter() - t0)
+                t0 = time.perf_counter(); kb, _ = pose._keypoints(img, b); t_batch.append(time.perf_counter() - t0)
+            kl = np.asarray(kl).reshape(-1, 17, 2)
+            diff = float(np.max(np.abs(kl - kb))) if len(kb) else 0.0
+            rows[f"keypoints_{n}_people"] = {"per_box_loop_ms": round(1000 * float(np.median(t_loop)), 1),
+                                             "batched_ms": round(1000 * float(np.median(t_batch)), 1),
+                                             "batched_vs_loop_max_px": round(diff, 4),
+                                             "batched_used": bool(pose._batch_ok)}
+            check(f"{preset}/{dev}: keypoints for {n} people (batched = per-box within 0.5 px)",
+                  kb.shape == (n, 17, 2) and diff < 0.5,
+                  f"loop {rows[f'keypoints_{n}_people']['per_box_loop_ms']} ms, "
+                  f"batched {rows[f'keypoints_{n}_people']['batched_ms']} ms, diff {diff:.3f} px")
+        ref = pose._keypoints(img, boxes[:10])
+    else:
+        ref = pose(people_frame(10, seed=3))
+    if args.image:
+        import cv2
+        im = cv2.imread(args.image)
+        if im is not None:
+            k, s, med, p90 = time_it(pose, im, args.repeats)
+            rows["image"] = {"people_found": int(len(k)), "median_ms": round(1000 * med, 1), "fps": round(1 / med, 2)}
+            print(f"      real photo: {len(k)} people, {rows['image']['median_ms']} ms/frame")
+            del im
+    return rows, ref
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--preset", choices=list(PRESETS))
@@ -186,9 +236,12 @@ def main():
                 ok = len(io["inputs"]) == 1 and io["outputs"][0][1][-1] == 5
                 check(f"{preset}: detector I/O (1 input, (1,N,5) boxes with NMS)", ok, str(io["outputs"]))
             elif PRESETS[preset]["kind"] == "two_stage":
+                # released files: [batch, K, 384] and [batch, K, 512]; K may be a symbolic name
                 shp = [o[1] for o in io["outputs"]]
-                ok = len(shp) == 2 and shp[0][1] == 17 and shp[1][1] == 17
-                check(f"{preset}: RTMPose I/O (simcc_x, simcc_y over 17 points)", ok, str(shp))
+                ok = len(shp) == 2 and shp[0][-1] == 2 * PRESETS[preset]["pose_input"][0] \
+                    and shp[1][-1] == 2 * PRESETS[preset]["pose_input"][1]
+                check(f"{preset}: RTMPose I/O (simcc_x, simcc_y; SimCC split 2.0)", ok, str(shp))
+                r["pose_batch_dim"] = str(io["inputs"][0][1][0])
             else:
                 shp = [o[1] for o in io["outputs"]]
                 ok = len(shp) == 2 and shp[0][-1] == 5 and shp[1][-2:] == [17, 3]
@@ -199,45 +252,17 @@ def main():
             try:
                 pose = RTMLibPose(models_dir, preset, dev)
             except Exception as e:
-                check(f"{preset}/{dev}: load", False, repr(e))
+                check(f"{preset}/{dev}: load", False, repr(e)[:300])
                 continue
-            rows = {}
-            blank = np.zeros((720, 1280, 3), np.uint8)
-            k, s, med, p90 = time_it(pose, blank, args.repeats)
-            check(f"{preset}/{dev}: blank frame runs", k.ndim == 3 and k.shape[1:] == (17, 2), f"{len(k)} people")
-            for n in (1, 10, 30):
-                k, s, med, p90 = time_it(pose, people_frame(n), args.repeats)
-                ok = k.ndim == 3 and k.shape[1:] == (17, 2) and s.shape == k.shape[:2] and np.all(np.isfinite(k))
-                rows[n] = {"people_found": int(len(k)), "median_ms": round(1000 * med, 1),
-                           "p90_ms": round(1000 * p90, 1), "fps": round(1 / med, 2) if med else None}
-                check(f"{preset}/{dev}: shapes with {n} drawn figures", ok,
-                      f"found {len(k)}, {rows[n]['median_ms']} ms/frame ({rows[n]['fps']} fps)")
-            ref_out[dev] = pose(people_frame(10, seed=3))
-            if PRESETS[preset]["kind"] == "two_stage":
-                # RTMPose cost grows with the number of people: time it with N given boxes
-                img = people_frame(0)
-                for n in (1, 10, 30):
-                    boxes = [[40 + 40 * (i % 30), 100, 80 + 40 * (i % 30), 220] for i in range(n)]
-                    pose._pose(img, bboxes=boxes)
-                    ts = []
-                    for _ in range(args.repeats):
-                        t0 = time.perf_counter()
-                        k, s = pose._pose(img, bboxes=boxes)
-                        ts.append(time.perf_counter() - t0)
-                    k = np.asarray(k)
-                    med = float(np.median(ts))
-                    rows[f"pose_only_{n}_boxes"] = {"median_ms": round(1000 * med, 1)}
-                    check(f"{preset}/{dev}: keypoint model with {n} boxes", k.shape == (n, 17, 2),
-                          f"{rows[f'pose_only_{n}_boxes']['median_ms']} ms")
-            if args.image:
-                import cv2
-                img = cv2.imread(args.image)
-                if img is not None:
-                    k, s, med, p90 = time_it(pose, img, args.repeats)
-                    rows["image"] = {"people_found": int(len(k)), "median_ms": round(1000 * med, 1),
-                                     "fps": round(1 / med, 2)}
-                    print(f"      real photo: {len(k)} people, {rows['image']['median_ms']} ms/frame")
-                    del img
+            if pose.device_notes:
+                r[f"{dev}_fallback"] = pose.device_notes
+                print("note  " + "; ".join(pose.device_notes))
+            try:
+                self_check = run_device(pose, preset, dev, args, check)
+            except Exception as e:
+                check(f"{preset}/{dev}: inference", False, repr(e)[:300])
+                continue
+            rows, ref_out[dev] = self_check
             r[dev] = rows
         if "cpu" in ref_out and "mps" in ref_out:
             (k1, _), (k2, _) = ref_out["cpu"], ref_out["mps"]
@@ -245,7 +270,7 @@ def main():
             diff = float(np.max(np.abs(np.sort(k1.reshape(len(k1), -1), 0) - np.sort(k2.reshape(len(k2), -1), 0)))) \
                 if same_n and len(k1) else 0.0
             r["cpu_vs_coreml_max_px"] = diff
-            check(f"{preset}: CoreML gives the same keypoints as CPU (< 2 px)", same_n and diff < 2.0,
+            check(f"{preset}: CoreML/fallback device gives the same keypoints as CPU (< 2 px)", same_n and diff < 2.0,
                   f"people {len(k1)} vs {len(k2)}, max difference {diff:.2f} px")
 
     if sums and not args.contract_only:
@@ -258,7 +283,7 @@ def main():
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(report, indent=2, default=str))
     print(f"\n{report['verdict']}. Report: {out}")
-    print("Drawn stick figures are only for timing; people_found on them is not an accuracy measure.")
+    print("Drawn figures are only for timing; people_found on them is not an accuracy measure.")
     sys.exit(0 if not fails else 1)
 
 

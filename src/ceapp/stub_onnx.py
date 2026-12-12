@@ -20,21 +20,30 @@ from typing import Sequence
 import numpy as np
 
 
-def _const_model(input_shape, outputs, path: Path):
-    """A graph whose outputs are fixed arrays (plus 0 x mean(input), so the input is used)."""
+def _const_model(input_shape, outputs, path: Path, dynamic_batch: bool = False):
+    """A graph whose outputs are fixed arrays (plus 0 x mean(input), so the input is used).
+    dynamic_batch: first input dim is 'batch' and every output is repeated per batch item
+    (like the released RTMPose files, which accept many crops at once)."""
     import onnx
     from onnx import TensorProto, helper, numpy_helper
 
     nodes, inits, outs = [], [], []
-    inp = helper.make_tensor_value_info("input", TensorProto.FLOAT, list(input_shape))
-    nodes.append(helper.make_node("ReduceMean", ["input"], ["m"], keepdims=0))     # scalar
+    shape = ["batch"] + list(input_shape[1:]) if dynamic_batch else list(input_shape)
+    inp = helper.make_tensor_value_info("input", TensorProto.FLOAT, shape)
     inits.append(numpy_helper.from_array(np.array(0.0, np.float32), "zero"))
+    if dynamic_batch:
+        nodes.append(helper.make_node("ReduceMean", ["input"], ["m4"], axes=[1, 2, 3], keepdims=1))  # (B,1,1,1)
+        inits.append(numpy_helper.from_array(np.array([-1, 1, 1], np.int64), "shp"))
+        nodes.append(helper.make_node("Reshape", ["m4", "shp"], ["m"]))                            # (B,1,1)
+    else:
+        nodes.append(helper.make_node("ReduceMean", ["input"], ["m"], keepdims=0))                 # scalar
     nodes.append(helper.make_node("Mul", ["m", "zero"], ["z"]))
     for name, arr in outputs:
         arr = np.asarray(arr, np.float32)
         inits.append(numpy_helper.from_array(arr, f"{name}_c"))
         nodes.append(helper.make_node("Add", [f"{name}_c", "z"], [name]))
-        outs.append(helper.make_tensor_value_info(name, TensorProto.FLOAT, list(arr.shape)))
+        oshape = ["batch"] + list(arr.shape[1:]) if dynamic_batch else list(arr.shape)
+        outs.append(helper.make_tensor_value_info(name, TensorProto.FLOAT, oshape))
     graph = helper.make_graph(nodes, "stub", [inp], outs, initializer=inits)
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
     model.ir_version = 8
@@ -60,7 +69,7 @@ def rtmpose_stub(path: Path, peak: float = 0.9):
     for j, (x, y) in enumerate(CROP_KPTS):
         sx[0, j, int(x * 2)] = peak
         sy[0, j, int(y * 2)] = peak
-    _const_model((1, 3, 256, 192), [("simcc_x", sx), ("simcc_y", sy)], path)
+    _const_model((1, 3, 256, 192), [("simcc_x", sx), ("simcc_y", sy)], path, dynamic_batch=True)
 
 
 def rtmo_stub(path: Path, people_model_px: Sequence = ((200, 150, 280, 400),), score: float = 0.9):

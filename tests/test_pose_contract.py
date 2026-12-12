@@ -69,3 +69,18 @@ def test_tiled_detection_runs(models):
 def test_missing_files_give_clear_message(tmp_path):
     with pytest.raises(FileNotFoundError, match="download_models.py"):
         RTMLibPose(tmp_path, "lightweight", "cpu")
+
+
+def test_batched_keypoints_match_rtmlib_per_box_loop(tmp_path):
+    """Our batched RTMPose call (one ONNX run for many people) must equal rtmlib's per-box loop."""
+    from ceapp.stub_onnx import rtmpose_stub, yolox_stub
+    from ceapp.pose import model_files
+    files = model_files(tmp_path, "lightweight")
+    yolox_stub(files["det"], (416, 416), [(10 + 40 * i, 50, 40 + 40 * i, 200, 0.9) for i in range(7)])
+    rtmpose_stub(files["pose"])
+    pose = RTMLibPose(tmp_path, "lightweight", "cpu")
+    k, s = pose(IMG)
+    assert k.shape == (7, 17, 2) and pose._batch_ok is True
+    boxes = pose._detect(IMG, False)
+    k_ref, s_ref = pose._pose(IMG, bboxes=list(boxes))
+    assert np.allclose(np.asarray(k_ref).reshape(-1, 17, 2), k, atol=1e-3)

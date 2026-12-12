@@ -19,7 +19,7 @@ Backends:
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -76,18 +76,81 @@ class RTMLibPose:
         spec = PRESETS[preset]
         self.name = f"rtmlib/{preset}"
         self.device = device
+        self.device_notes: List[str] = []
+        self.batch_size = 32
+        self._batch_ok: Optional[bool] = None
         if spec["kind"] == "one_stage":
             from rtmlib import RTMO
             self._one_stage = True
-            self._pose = RTMO(str(files["pose"]), model_input_size=spec["pose_input"],
-                              backend="onnxruntime", device=device)
+            mk_pose = lambda dev: RTMO(str(files["pose"]), model_input_size=spec["pose_input"],
+                                       backend="onnxruntime", device=dev)
+            self._pose = self._with_fallback("pose", mk_pose, lambda m: m(np.zeros((480, 640, 3), np.uint8)))
         else:
             from rtmlib import YOLOX, RTMPose
             self._one_stage = False
-            self._det = YOLOX(str(files["det"]), model_input_size=spec["det_input"],
-                              backend="onnxruntime", device=device)
-            self._pose = RTMPose(str(files["pose"]), model_input_size=spec["pose_input"],
-                                 backend="onnxruntime", device=device)
+            mk_det = lambda dev: YOLOX(str(files["det"]), model_input_size=spec["det_input"],
+                                       backend="onnxruntime", device=dev)
+            mk_pose = lambda dev: RTMPose(str(files["pose"]), model_input_size=spec["pose_input"],
+                                          backend="onnxruntime", device=dev)
+            self._det = self._with_fallback("detector", mk_det, lambda m: m(np.zeros((480, 640, 3), np.uint8)))
+            self._pose = self._with_fallback("keypoints", mk_pose,
+                                             lambda m: m(np.zeros((480, 640, 3), np.uint8), bboxes=[[0, 0, 100, 200]]))
+
+    def _with_fallback(self, part: str, make, warmup):
+        """Load a model on the requested device; if it fails to load or to run (e.g. the
+        CoreML provider rejects the YOLOX/RTMO dynamic shapes), fall back to CPU and say so."""
+        model = make(self.device)
+        if self.device == "cpu":
+            return model
+        try:
+            warmup(model)
+            return model
+        except Exception as e:  # provider-specific failure: CPU always works
+            msg = f"{part}: {self.device} failed ({type(e).__name__}: {str(e)[:120]}); using cpu"
+            self.device_notes.append(msg)
+            print("WARNING " + msg)
+            return make("cpu")
+
+    def _keypoints(self, img: np.ndarray, boxes) -> Pose:
+        """RTMPose on all boxes in batches (rtmlib runs one box at a time, so time grows
+        linearly with people). Falls back to rtmlib's per-box loop if the model has a fixed
+        batch size or anything differs."""
+        boxes = [list(map(float, b[:4])) for b in boxes]
+        if self._batch_ok is not False:
+            try:
+                k, s = self._keypoints_batched(img, boxes)
+                if self._batch_ok is None:  # first call: check against the reference path once
+                    k_ref, s_ref = self._pose(img, bboxes=boxes[:2])
+                    self._batch_ok = bool(np.allclose(np.asarray(k_ref).reshape(-1, 17, 2), k[:2], atol=0.5))
+                if self._batch_ok:
+                    return k, s
+            except Exception:
+                self._batch_ok = False
+        return self._pose(img, bboxes=boxes)
+
+    def _keypoints_batched(self, img: np.ndarray, boxes) -> Pose:
+        from rtmlib.tools.pose_estimation.post_processings import get_simcc_maximum
+        m = self._pose
+        sess = m.session
+        in_name = sess.get_inputs()[0].name
+        out_names = [o.name for o in sess.get_outputs()]
+        ks, ss = [], []
+        for i in range(0, len(boxes), self.batch_size):
+            chunk = boxes[i:i + self.batch_size]
+            crops, centers, scales = [], [], []
+            for b in chunk:
+                crop, c, sc = m.preprocess(img, b)
+                crops.append(crop.transpose(2, 0, 1))
+                centers.append(c)
+                scales.append(sc)
+            x = np.ascontiguousarray(np.stack(crops), dtype=np.float32)
+            simcc_x, simcc_y = sess.run(out_names, {in_name: x})[:2]
+            locs, vals = get_simcc_maximum(simcc_x, simcc_y)
+            kp = locs / 2.0 / np.asarray(m.model_input_size, float)
+            kp = kp * np.asarray(scales)[:, None, :] + np.asarray(centers)[:, None, :] - np.asarray(scales)[:, None, :] / 2
+            ks.append(kp)
+            ss.append(vals)
+        return np.concatenate(ks), np.concatenate(ss)
 
     def _detect(self, img: np.ndarray, tiles: bool) -> np.ndarray:
         """Person boxes (N, 4). With tiles=True, detect on overlapping tiles and merge (F9)."""
@@ -119,7 +182,7 @@ class RTMLibPose:
             boxes = self._detect(img, tiles)
             if len(boxes) == 0:
                 return np.zeros((0, 17, 2)), np.zeros((0, 17))
-            kps, scores = self._pose(img, bboxes=list(boxes))
+            kps, scores = self._keypoints(img, list(boxes))
         kps = np.asarray(kps, dtype=float).reshape(-1, 17, 2) / scale  # back to full-resolution pixels
         scores = np.asarray(scores, dtype=float).reshape(-1, 17)
         return kps, scores
