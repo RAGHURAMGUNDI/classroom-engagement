@@ -130,8 +130,27 @@ engagement, interest, understanding or learning. Kinds:
 
 **What it does NOT mean:** An inferred phase is a hypothesis built from the same posture data it is later used to interpret. It is evaluated only against independent observer annotations (evaluate_phases.py).
 
+## Estimands (numerator / denominator)
+
+Class-level shares are ratio estimators over person-frames: the sum of people meeting the rule over
+valid frames divided by the sum of people measured for that indicator over the same frames. A frame
+counts only if at least k people were measurable for that indicator; a minute is published only if
+enough frames are valid and its smallest contributor count (`min_indicator_n`) is at least k. Visible
+people who could not be measured (occluded, low keypoint confidence) are left out of both parts, so
+a share describes the measurable people only.
+
+| Column | Numerator | Denominator |
+|---|---|---|
+| `facing_front_pct` | person-frames whose head points to the front camera | person-frames with nose and both ears/shoulders above the keypoint confidence threshold |
+| `head_up_pct` | person-frames with nose >= head_up_ratio shoulder-widths above the shoulder line | person-frames with a confident nose and both shoulders |
+| `looking_down_pct` | person-frames with nose close to the shoulder line | person-frames with a confident nose and both shoulders |
+| `upright_pct` | person-frames with the shoulder-hip line within 20 degrees of vertical | person-frames with both hips and shoulders visible |
+| `movement` | sum of upper-body displacement (shoulder-width units) | person-frames tracked in two consecutive sampled frames |
+| `hand_raises` | raise onsets (wrist above nose, elbow above shoulder, held >= 1 s) | not a share: a count per minute, published only if >= k people had measurable arms |
+
 ## Data-quality columns
 
+- `min_indicator_n`: Smallest number of people measurable for any published indicator in a valid frame of this minute (review R1-01). Never below k; a minute or zone below k is suppressed.
 - `people_mean`: Average number of people with usable upper-body points per analysed frame.
 - `coverage_pct`: People detected compared with expected_students in config (blank if not set).
 - `kpt_conf_mean`: Average model confidence for upper-body points (0 to 1).

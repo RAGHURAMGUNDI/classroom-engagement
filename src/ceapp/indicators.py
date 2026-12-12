@@ -117,6 +117,7 @@ INDICATORS.update({
 })
 
 QUALITY = {
+    "min_indicator_n": "Smallest number of people measurable for any published indicator in a valid frame of this minute (review R1-01). Never below k; a minute or zone below k is suppressed.",
     "people_mean": "Average number of people with usable upper-body points per analysed frame.",
     "coverage_pct": "People detected compared with expected_students in config (blank if not set).",
     "kpt_conf_mean": "Average model confidence for upper-body points (0 to 1).",
@@ -143,3 +144,25 @@ INDICATORS["phase"] = {
            "evaluated only against independent observer annotations (evaluate_phases.py).",
 }
 assert all(d.get("kind") in (MEASUREMENT, DERIVED, INFERRED) for d in INDICATORS.values())
+
+
+# Review R1-07: what each class-level share estimates, written out once.
+# Every share is a RATIO ESTIMATOR over person-frames, not an average of per-frame percentages:
+#   share = sum over valid frames of (people meeting the rule) / sum over valid frames of (people measured)
+# A frame is "valid" for an indicator only if at least k (min_group_size) people could be measured for
+# THAT indicator; the minute is published only if valid frames are >= min_valid_frame_share of all frames
+# and the smallest per-frame contributor count (min_indicator_n) is >= k.
+ESTIMANDS = {
+    "facing_front_pct": ("person-frames whose head points to the front camera",
+                         "person-frames with nose and both ears/shoulders above the keypoint confidence threshold"),
+    "head_up_pct": ("person-frames with nose >= head_up_ratio shoulder-widths above the shoulder line",
+                    "person-frames with a confident nose and both shoulders"),
+    "looking_down_pct": ("person-frames with nose close to the shoulder line",
+                         "person-frames with a confident nose and both shoulders"),
+    "upright_pct": ("person-frames with the shoulder-hip line within 20 degrees of vertical",
+                    "person-frames with both hips and shoulders visible"),
+    "movement": ("sum of upper-body displacement (shoulder-width units)",
+                 "person-frames tracked in two consecutive sampled frames"),
+    "hand_raises": ("raise onsets (wrist above nose, elbow above shoulder, held >= 1 s)",
+                    "not a share: a count per minute, published only if >= k people had measurable arms"),
+}

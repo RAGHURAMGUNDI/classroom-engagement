@@ -41,11 +41,18 @@ privacy:
   # Once a minute, ask the OS for ALL sockets of this program (also FFmpeg/ONNX native
   # code) and stop if any is neither local nor an approved camera.
   audit_connections: true
+  audit_interval_s: 1.0       # background OS socket check (a detector; the OS firewall does the blocking)
+  # Refuse to start if this machine can reach the internet (set true for the pilot machine,
+  # after setting up docs/offline_deployment.md). Off on development laptops.
+  require_offline: false
   # IP cameras on the classroom's local network that may be opened (IP or LAN hostname).
   # Nothing is allowed automatically from a camera URL. Example: ["192.168.1.50"]
   approved_camera_hosts: []
   # Hide any number based on fewer people than this (class and each zone).
   min_group_size: 5
+  # An indicator is published for a minute only if, in at least this share of the minute's
+  # frames, k or more students had a VALID measurement of that indicator (review R1-01).
+  min_valid_frame_share: 0.5
   # Students expected in the room (optional). Used only to show coverage %.
   expected_students: null
   # Delete sessions older than this many days when the program starts.
@@ -208,7 +215,7 @@ changepoint:
   bin_s: 10
   penalty_beta: 3.0
   min_segment_bins: 6        # a new level must last >= 1 minute
-  min_strength: 3.0          # shift of at least 3 noise SDs
+  min_strength: 2.5          # shift of at least 2.5 LONG-RUN noise SDs (autocorrelation-adjusted)
   min_delta_pct: 8           # and at least 8 percentage points (shares)
   min_delta_movement: 0.03
   cusum_k: 0.5

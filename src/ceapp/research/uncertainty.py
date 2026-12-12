@@ -158,7 +158,8 @@ class ShareWithUncertainty:
         if not self.frame_shares:
             return out
         n_eff = float(np.mean(self.frame_n))
-        share = float(np.mean(self.frame_shares))
+        # ratio estimator (person-observation weighted), the same estimand as the published share
+        share = float(np.sum(np.asarray(self.frame_shares) * np.asarray(self.frame_n)) / np.sum(self.frame_n))
         cl = self.cluster_interval(z) if self.has_ids else None
         if cl is not None:
             share, lo, hi, _, frag = cl
