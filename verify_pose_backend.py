@@ -243,9 +243,23 @@ def main():
                 check(f"{preset}: RTMPose I/O (simcc_x, simcc_y; SimCC split 2.0)", ok, str(shp))
                 r["pose_batch_dim"] = str(io["inputs"][0][1][0])
             else:
+                # released file: all dims symbolic ([batch, N, 5] and [batch, N, 17, 3] at run time);
+                # check ranks here and concrete shapes on a real run below
                 shp = [o[1] for o in io["outputs"]]
-                ok = len(shp) == 2 and shp[0][-1] == 5 and shp[1][-2:] == [17, 3]
-                check(f"{preset}: RTMO I/O (dets (1,N,5), keypoints (1,N,17,3))", ok, str(shp))
+                ok = len(shp) == 2 and len(shp[0]) == 3 and len(shp[1]) == 4
+                if ok and isinstance(shp[0][-1], int):
+                    ok = shp[0][-1] == 5 and shp[1][-2:] == [17, 3]
+                check(f"{preset}: RTMO I/O (dets rank 3, keypoints rank 4)", ok, str(shp))
+                try:
+                    import onnxruntime as ort
+                    sess = ort.InferenceSession(str(p), providers=["CPUExecutionProvider"])
+                    h, w = PRESETS[preset]["pose_input"][1], PRESETS[preset]["pose_input"][0]
+                    outs = sess.run(None, {sess.get_inputs()[0].name: np.zeros((1, 3, h, w), np.float32)})
+                    real = [list(o.shape) for o in outs]
+                    ok2 = real[0][-1] == 5 and real[1][-2:] == [17, 3]
+                    check(f"{preset}: RTMO run-time shapes", ok2, str(real))
+                except Exception as e:
+                    check(f"{preset}: RTMO run-time shapes", False, repr(e)[:200])
 
         ref_out = {}
         for dev in devices:

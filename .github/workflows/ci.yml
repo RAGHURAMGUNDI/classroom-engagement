@@ -104,6 +104,7 @@ jobs:
       - name: Verify real inference (shapes, CPU vs CoreML, timing)
         run: python verify_pose_backend.py --all
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: pose-check-macos-arm64
           path: |
