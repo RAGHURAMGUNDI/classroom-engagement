@@ -11,6 +11,12 @@ the instructor.
 > These are **observable behaviour indicators**, not measures of attention, interest or learning. They have not yet
 > been validated against human observers. Validation is the next research step.
 
+## System architecture
+
+![IIT Bombay classroom behaviour analytics architecture](docs/architecture.svg)
+
+*Figure 1. High-level architecture of the current research prototype, inspired by CMU EduSense. Privacy safeguards and real-world deployment remain subject to validation.*
+
 ## Research features (EduSense-inspired)
 
 | # | Feature | What it adds |
