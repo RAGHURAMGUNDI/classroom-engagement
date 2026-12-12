@@ -67,7 +67,8 @@ jobs:
           PY=$(which python)
           sudo unshare -n "$PY" deploy/check_offline.py
           # fresh namespace: only loopback, brought up for localhost tests; no route out
-          sudo unshare -n sh -c "$PY deploy/netns_lo_up.py && PYTHONPATH=src $PY -m pytest -q -p no:cacheprovider tests/test_privacy.py tests/test_disclosure.py tests/test_offline_os.py"
+          sudo unshare -n sh -c "$PY deploy/netns_lo_up.py && PYTHONPATH=src $PY -m pytest -q -p no:cacheprovider tests/test_privacy.py tests/test_disclosure.py"
+          # (tests/test_offline_os.py makes its own namespaces with unshare -rn; it runs in the tests job)
       - name: Dependency licences
         run: python audit_licences.py
 
