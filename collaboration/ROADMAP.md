@@ -68,7 +68,7 @@ Open items added in round 2:
 - Confirm the "Body7" dataset list and every dataset's terms from primary sources (docs/licences.md).
 - Run `verify_pose_backend.py --all` on the team's own M-series Mac (CI runner numbers come from a VM), and
   compare the checksums with VALIDATION_RESULTS.md §7.
-- RTMO returns a box on an empty frame: check that the app drops it (score/confidence filter) and add a test.
+- ~~RTMO returns a box on an empty frame~~: fixed in round 2 (filter + test) and confirmed with the real checkpoint in CI.
 - The keypoint stage costs about 13–65 ms per person on the CI VM, and batching barely helps. Plan for the
   C-MInDS GPU (CUDA/TensorRT provider) for halls with more than about 40 students; try RTMO for crowded halls.
 - The CoreML provider fails on the YOLOX detectors: report it upstream, or try a static-shape detector export.

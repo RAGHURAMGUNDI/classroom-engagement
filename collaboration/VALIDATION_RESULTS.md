@@ -275,7 +275,15 @@ Before the fixes described in CLAUDE_RESPONSE.md C2:
 The automatic cross-correlation method recovered a 1.5 s / 200 ppm clock to < 0.6 s at minute 33
 (`test_av_sync_from_events_and_automatic`).
 
-## 2.6 Real data
+## 2.6 Real checkpoints on Apple Silicon, rerun on this branch (REAL MODELS, NO CLASSROOM DATA)
+
+CI job `real-models-apple-silicon`, run 48950349225, **all checks pass**.
+
+- With the new low-score filter, the real RTMO checkpoint now returns **0 people on an empty frame**. Before the
+  filter it returned 1.
+- The CoreML provider still fails on the YOLOX detectors, and the CPU fallback works as designed.
+
+## 2.7 Real classroom data
 
 None. The multimodal and teaching-strategy features need audio approval and instructor consent before any real
 test. The protocol is in `docs/validation_protocol.md` §6b.
