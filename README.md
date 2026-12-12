@@ -145,10 +145,11 @@ Speed on your Mac is not known yet. Measure it with a sample video and check the
 
 ## Status and known limits
 
-- **Nothing here has been validated on real classroom video.** All tests and validation numbers come from the
-  simulator or from stand-in ONNX models with the real models' input/output shapes. The real checkpoints could
-  not be downloaded in the build environment. On your Mac, run `python verify_pose_backend.py --all` for the
-  first real-model check. The real-video plan is [docs/validation_protocol.md](docs/validation_protocol.md).
+- **Nothing here has been validated on real classroom video.** Indicator and feature results come from the
+  simulator. The real RTMPose/RTMO/YOLOX checkpoints have been run on GitHub's Apple Silicon runner, which
+  checked shapes, CPU-vs-CoreML agreement and speed, but not accuracy (collaboration/VALIDATION_RESULTS.md §7).
+  The CoreML provider fails on the YOLOX detector, and the app falls back to CPU for it. On your Mac, run
+  `python verify_pose_backend.py --all`. The real-video plan is [docs/validation_protocol.md](docs/validation_protocol.md).
 - Review round 1 (Dec 2026): see [collaboration/](collaboration/) for the issue-by-issue changes, test evidence,
   the independent review, and the roadmap. Work happens on development branches; `main` changes only after approval.
 - Python 3.12 or 3.13 (numpy 2.5.3 has no 3.11 wheels).

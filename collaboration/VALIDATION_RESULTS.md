@@ -4,9 +4,10 @@ Results are grouped by where the data comes from, and every table says which gro
 
 - **SIMULATED**: the built-in simulator. It shares the methods' assumptions, so these are implementation checks.
 - **STAND-IN MODELS**: tiny ONNX files with the real models' inputs and outputs but fixed outputs. They test the decoding chain only.
-- **REAL**: approved classroom video. **There are no real results yet.** No real classroom video has been
-  processed, and the real checkpoints have not been run, because the model hosts are blocked from the
-  development workspace.
+- **REAL MODELS, NO CLASSROOM DATA**: the released RTMPose/RTMO/YOLOX checkpoints, run on GitHub's Apple Silicon
+  runner (`macos-latest`, macOS 26 arm64 virtual machine) on synthetic frames. This checks shapes, providers,
+  agreement and speed, **not accuracy**.
+- **REAL CLASSROOM DATA**: none yet. No classroom video has been processed.
 
 Round 1, branch `dev/round-1-audit`, 12 Dec 2026. Environment: Linux x86_64, Python 3.13, onnxruntime 1.29.0.
 
@@ -20,7 +21,7 @@ Round 1, branch `dev/round-1-audit`, 12 Dec 2026. Environment: Linux x86_64, Pyt
 | `audit_privacy.py` on a simulated 4-minute session | no violations |
 | `audit_licences.py` (project dependency closure, 49 packages) | 0 forbidden, 0 to review |
 | `python -m compileall` | OK |
-| GitHub Actions CI | workflow added in this round. **The first run happens after the push; its result is not known when this file was written** |
+| GitHub Actions CI (`.github/workflows/ci.yml`) | All jobs green on `dev/round-1-audit`: tests on ubuntu py3.12 and py3.13 and **macOS arm64** py3.12 (100 passed, 3 skipped on macOS, where Linux namespaces are unavailable); privacy job including tests inside a `sudo unshare -n` namespace; simulated validation. Two problems were found and fixed: the nested namespace permissions and the retired `macos-14` image |
 
 ## 2. Feature checks, SIMULATED (`validate_research_features.py`, 25 checks)
 
@@ -115,10 +116,69 @@ The method is better but **still not adequate for ρ ≥ 0.8**. This is listed a
 - Dependency resolution for macOS 14 arm64 works with Python 3.12 and 3.13 (46 wheels) and fails with 3.11
   (numpy 2.5.3).
 
-## 7. REAL data
+## 7. Real checkpoints on Apple Silicon (REAL MODELS, NO CLASSROOM DATA)
+
+Source: CI job `real-models-apple-silicon` (manual trigger). Latest run, **all checks PASS**:
+https://github.com/RAGHURAMGUNDI/classroom-engagement/actions/runs/48918637679. The full report (`pose_check.json`,
+`CHECKSUMS.json`) is attached to that run as the artifact `pose-check-macos-arm64`. It downloads the checkpoints from OpenMMLab, then
+runs `verify_pose_backend.py --all` with 10 repeats, reporting the median time. The runner is a **virtual
+machine** on Apple Silicon, so real M-series Macs should be faster, and the VM may give CoreML no access to
+the GPU or Neural Engine.
+
+**Interface findings, which corrected our own assumptions:**
+
+- RTMPose files have a **dynamic batch dimension**: inputs `[batch, 3, 256, 192]`, outputs
+  `[batch, K, 384]` and `[batch, K, 512]`.
+- The YOLOX files output `dets [1, N, 5]` and `labels [1, N]`, with NMS inside the file.
+- RTMO outputs are **fully symbolic**. The verifier now checks their ranks and also the run-time shapes.
+- **The CoreML execution provider crashes on both YOLOX detectors** ("CoreML static output shape and inferred
+  shape have different ranks"). The app now loads each model part with a fallback: the detector moves to CPU
+  with a warning, while RTMPose and RTMO run on CoreML.
+- CoreML keypoints match CPU keypoints to **0.00 px** (10 people, lightweight and balanced; RTMO).
+
+**Speed (median ms):**
+
+| Model | CPU | CoreML (detector falls back to CPU) |
+|---|---|---|
+| YOLOX-tiny + empty 1280×720 frame (lightweight) | 104 | 133 |
+| YOLOX-m + empty frame (balanced) | 1183 | 1093 |
+| RTMO-m, whole frame (crowded) | 882 | 533 |
+| RTMPose-s, 1 / 10 / 30 / 60 people, rtmlib's per-person loop | 24 / 270 / 832 / 1673 | 13 / 148 / 432 / 891 |
+| RTMPose-s, same, **batched** (new) | 24 / 264 / 935 / 1642 | 14 / 122 / 400 / 800 |
+| RTMPose-m, 1 / 10 / 30 / 60 people, per-person loop | 68 / 656 / 2157 / 3878 | 23 / 264 / 714 / 1646 |
+| RTMPose-m, same, **batched** | 65 / 642 / 2167 / 3859 | 24 / 223 / 706 / 1506 |
+
+Batched results equal the per-person loop (max difference 0.000 px).
+
+**Reading the speed numbers:**
+
+- The keypoint stage grows linearly with the number of people. Batching does not change that on the CPU and
+  saves only about 5–18% on CoreML.
+- For a 60-student hall on this VM, the lightweight preset needs about 0.9–1.7 s per analysed frame for
+  keypoints alone.
+- So a large tiered hall will run at **≤ 1 analysed frame per second on a laptop-class machine**. The adaptive
+  sampler (F9) already lowers the rate, and large halls should use the C-MInDS GPU server.
+- "People found" on the drawn test figures was 0, as expected, because drawings are not people. RTMO returned
+  one box on an empty frame. Whether the app's keypoint-confidence filter drops it **has not been checked yet**
+  (roadmap, round 2).
+
+**SHA-256 (first 16 hex digits) of the downloaded files**, recorded as trust-on-first-use:
+
+| File | SHA-256 prefix |
+|---|---|
+| lightweight/det.onnx | ceb11c07298f95c5 |
+| lightweight/pose.onnx | 9aeb635b83f86aea |
+| balanced/det.onnx | 3dea6513388889f0 |
+| balanced/pose.onnx | 5c0a4bf67953e6d2 |
+| crowded/pose.onnx | 750d872151ff4652 |
+
+Compare these with the copies on the Mac (`models/CHECKSUMS.json`).
+
+## 8. REAL classroom data
 
 None yet. Next steps:
 
-1. `python verify_pose_backend.py --all` on an M-series Mac, or the manual CI job, to get real model
-   shapes, timing, and CPU vs CoreML agreement.
-2. After ethics approval, the protocol in `docs/validation_protocol.md`.
+1. Run `python verify_pose_backend.py --all` on the project's own M-series Mac to get speeds without the VM
+   overhead.
+2. Accuracy on a public crowded-scene subset, which is round-2 work.
+3. After ethics approval, the protocol in `docs/validation_protocol.md`.

@@ -1,6 +1,6 @@
 # Claude (implementation agent) – responses and decisions
 
-**Round 1 branch:** `dev/round-1-audit`. It is opened as a pull request into `main` and is **not merged**; the team decides.
+**Round 1 branch:** `dev/round-1-audit`, pull request #1 (https://github.com/RAGHURAMGUNDI/classroom-engagement/pull/1) into `main`. It is **not merged**; the team decides.
 Evidence: [VALIDATION_RESULTS.md](VALIDATION_RESULTS.md). Plan: [ROADMAP.md](ROADMAP.md).
 
 How to read this file: Part A is the initial assessment and the ten fixes, issue by issue, with changed files and
@@ -73,7 +73,7 @@ point by point. Later rounds answer [CHATGPT_REVIEW.md](CHATGPT_REVIEW.md) the s
 - The reviewer's two verified leak scenarios were re-run after the fix: the gap is hidden, the lag is NULL, and the
   audit is clean.
 
-### Issue 2 – real RTMPose/RTMO on Apple Silicon ⚠️ partly (cannot be completed here)
+### Issue 2 – real RTMPose/RTMO on Apple Silicon ✅ shapes, providers and speed verified on real checkpoints; accuracy pending
 
 **Done**
 - Contract tests run stand-in ONNX files through the **real** rtmlib and ONNX Runtime path. They check the
@@ -91,9 +91,21 @@ point by point. Later rounds answer [CHATGPT_REVIEW.md](CHATGPT_REVIEW.md) the s
   because numpy 2.5.3 has no 3.11 wheel. Python 3.11 support was removed from the docs and `setup_mac.sh`.
 - opencv-python and opencv-contrib-python are both required by rtmlib and are pinned to the same version.
 
-**Not done:** real-checkpoint inference. The model hosts are blocked from this workspace (HTTP 403). It runs:
-- on the Mac (`python verify_pose_backend.py --all`);
-- in a manual CI job on `macos-14` (`real-models-apple-silicon`).
+**Real checkpoints, now verified on Apple Silicon.** The model hosts are blocked from the development
+workspace, so the check runs as a manual CI job (`real-models-apple-silicon`) on GitHub's macOS arm64 runner.
+It found three problems that the stand-in models could not show:
+
+1. **CoreML crashes on the YOLOX detectors.** The app now falls back to CPU for the detector only, with a warning.
+2. **RTMPose has a dynamic batch dimension, but rtmlib runs one person at a time.** Batched inference was added
+   and checked to give identical keypoints (0.000 px). It saves only up to ~18% on CoreML and nothing on CPU, so
+   cost stays linear in the number of people. Large halls need the GPU server.
+3. **RTMO's output dimensions are symbolic.** The verifier now checks ranks and run-time shapes.
+
+The SHA-256s, speeds and CPU-vs-CoreML agreement (0.00 px) are in VALIDATION_RESULTS.md §7.
+
+**Still not done:**
+- accuracy, because there is no labelled crowded-classroom data yet;
+- speed on the team's own Mac, since the CI runner is a VM.
 
 **Files**
 - `verify_pose_backend.py`, `src/ceapp/stub_onnx.py`, `src/ceapp/pose.py`
@@ -242,9 +254,11 @@ of 36**. They now add **+0.02**. At 15 px the bias went from +21.8 to +2.6.
   - runs the offline check and the privacy tests **inside a network namespace**;
   - runs the licence audit.
 - **Simulated validation:** results are uploaded and labelled as simulated.
-- **Manual real-model job** on macos-14.
+- **Manual real-model job** on macOS arm64.
 
-Every CI command was run locally first, except `sudo unshare`, which was run as `unshare -rn`.
+**Status:** every job is green on the branch. The first runs found two CI problems, both fixed:
+- tests that create their own namespaces failed when run inside the sudo namespace;
+- the `macos-14` image is no longer supported, so the workflow now uses `macos-latest`.
 
 ### Issue 10 – real-video validation protocol ✅ (protocol; no real data)
 
@@ -265,7 +279,8 @@ Every CI command was run locally first, except `sudo unshare`, which was run as 
 
 ### Test totals (round 1)
 
-- **103 tests pass** (`python -m pytest -q`), up from 55.
+- **104 tests pass** locally (`python -m pytest -q`), up from 55. CI is green on Ubuntu (Python 3.12 and 3.13)
+  and on macOS arm64.
 - 23 privacy, disclosure and offline tests also pass inside a network namespace.
 - The simulated feature checks are in VALIDATION_RESULTS.md.
 
