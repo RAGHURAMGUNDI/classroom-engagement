@@ -72,8 +72,14 @@ def rtmpose_stub(path: Path, peak: float = 0.9):
     _const_model((1, 3, 256, 192), [("simcc_x", sx), ("simcc_y", sy)], path, dynamic_batch=True)
 
 
-def rtmo_stub(path: Path, people_model_px: Sequence = ((200, 150, 280, 400),), score: float = 0.9):
+def rtmo_stub(path: Path, people_model_px: Sequence = ((200, 150, 280, 400),), score: float = 0.9,
+              extra_low_score_box: bool = False):
+    """extra_low_score_box: also return a spurious box with keypoint scores 0.05, like the
+    real RTMO checkpoint does on an empty frame."""
     dets, kps = [], []
+    if extra_low_score_box:
+        dets.append([10, 10, 60, 120, 0.31])
+        kps.append(np.tile([35.0, 60.0, 0.05], (17, 1)).astype(np.float32))
     for x0, y0, x1, y1 in people_model_px:
         dets.append([x0, y0, x1, y1, score])
         cx, cy = (x0 + x1) / 2, (y0 + y1) / 2

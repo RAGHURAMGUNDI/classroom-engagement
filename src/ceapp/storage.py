@@ -76,7 +76,7 @@ MINUTE_COLS: Dict[str, str] = {
     # F1 context
     "phase": "TEXT", "phase_source": "TEXT", "phase_confidence": "REAL", "phase_consistent_pct": "REAL",
     # F2 occlusion / fusion
-    "occlusion_pct": "REAL", "multi_view_pct": "REAL", "cameras": "INTEGER",
+    "occlusion_pct": "REAL", "multi_view_pct": "REAL", "cameras": "INTEGER", "camera_dropout_s": "REAL",
     # F3 synchrony
     "sync_head_q": "REAL", "sync_motion_q": "REAL", "collective_transitions": "INTEGER", "sync_lag_back_s": "REAL",
     # F4 teacher

@@ -62,7 +62,8 @@ def _open_one(src):
     return cv2.VideoCapture(str(path)), "file"
 
 
-def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None
+def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None, reconnect_timeout_s: float = 120.0,
+                 opener=None, sleep=time.sleep, clock=time.time
                  ) -> Tuple[Iterator[Tuple[float, List[np.ndarray]]], str]:
     """Yield (t, [frame per camera]). Files are read in lock-step by video time.
 
@@ -70,23 +71,38 @@ def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None
     than camera 0's (e.g. it started earlier or lags). File i is read at t + offsets[i].
     Measure it with estimate_camera_offsets.py. Live streams are read as they arrive
     (offset correction for live streams is not implemented yet: see collaboration/ROADMAP.md).
+
+    Live streams that drop are re-opened with exponential backoff (1, 2, 4 ... 10 s).
+    While a camera is down its frame is None (the pipeline treats it as "no people seen"
+    and records the outage). The session stops only if a camera stays down longer than
+    reconnect_timeout_s. The dropout seconds are available as gen.dropout_s.
     """
     offsets = list(offsets or [0.0] * len(inputs))
+    opener = opener or _open_one
     import cv2
 
-    caps = [_open_one(s) for s in inputs]
+    caps = [list(opener(s)) for s in inputs]
     for (cap, _), s in zip(caps, inputs):
         if not cap.isOpened():
             raise RuntimeError(f"Could not open video source: {s}")
     kind = caps[0][1]
+    state = {"dropout_s": [0.0] * len(caps), "reconnects": [0] * len(caps)}
+
+    def reopen(i):
+        caps[i][0].release()
+        caps[i] = list(opener(inputs[i]))
+        return caps[i][0].isOpened()
 
     def gen():
         fps = [(c.get(cv2.CAP_PROP_FPS) or 30.0) for c, _ in caps]
-        idx, start = 0, time.time()
+        idx, start = 0, clock()
         last = [None] * len(caps)
+        down_since = [None] * len(caps)
+        next_try = [0.0] * len(caps)
+        backoff = [1.0] * len(caps)
         try:
             while True:
-                t = idx / fps[0] if kind == "file" else time.time() - start
+                t = idx / fps[0] if kind == "file" else clock() - start
                 ok_all = True
                 for i, (cap, k) in enumerate(caps):
                     if k == "file":  # advance this file to time t
@@ -96,21 +112,58 @@ def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None
                                 ok_all = False
                                 break
                             last[i] = fr
-                    else:
-                        ok, fr = cap.read()
-                        ok_all = ok_all and ok
-                        last[i] = fr if ok else last[i]
+                        continue
+                    now = clock()
+                    if down_since[i] is not None:
+                        if now - down_since[i] > reconnect_timeout_s:
+                            raise RuntimeError(f"Camera {i} has been unreachable for more than "
+                                               f"{reconnect_timeout_s:.0f} s; stopping (data so far is saved).")
+                        if now >= next_try[i] and reopen(i):
+                            state["dropout_s"][i] += now - down_since[i]
+                            state["reconnects"][i] += 1
+                            down_since[i], backoff[i] = None, 1.0
+                        else:
+                            if now >= next_try[i]:
+                                next_try[i] = now + backoff[i]
+                                backoff[i] = min(backoff[i] * 2, 10.0)
+                            last[i] = None
+                            continue
+                    ok, fr = caps[i][0].read()
+                    if ok:
+                        last[i] = fr
+                    else:                       # stream dropped: start reconnecting
+                        down_since[i], next_try[i], last[i] = now, now + backoff[i], None
                 if not ok_all:
                     break
                 idx += 1
-                if any(f is None for f in last):
+                if kind == "file" and any(f is None for f in last):
                     continue  # a camera with a negative offset has no frame yet
+                if kind != "file" and all(f is None for f in last):
+                    sleep(0.2)
+                    continue  # every camera is down: wait
                 yield t, list(last)
         finally:
             for cap, _ in caps:
                 cap.release()
 
-    return gen(), kind
+    g = gen()
+    return _SourceIter(g, state), kind
+
+
+class _SourceIter:
+    """Iterator over frames that also exposes camera outage statistics."""
+
+    def __init__(self, gen, state):
+        self._gen, self.state = gen, state
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self._gen)
+
+    def close(self):
+        self._gen.close()
 
 
 def synthetic_source(minutes: float, fps: float = 6.0, cameras: int = 1, size=(720, 1280)):
@@ -169,6 +222,7 @@ class SessionProcessor:
         self.min_group = cfg["privacy"]["min_group_size"]
         self.teacher_consent = bool(cfg.get("teacher", {}).get("consent", False))
         self.suppressed_minutes = set()   # minutes whose behaviour was not published (R1)
+        self.camera_dropout_s = 0.0       # seconds of camera outage in the current minute (reconnection)
         self.tracker = Tracker(cfg)
         self.agg = MinuteAggregator(cfg)
         self.actions = f05.ActionCounter(cfg, self._skeleton_model())
@@ -355,6 +409,8 @@ class SessionProcessor:
         c["occlusion_pct"] = round(float(np.mean([f["occlusion_pct"] for f in fa])), 1) if fa else None
         c["multi_view_pct"] = round(float(np.mean([f["multi_view_pct"] for f in fa])), 1) if fa else None
         c["cameras"] = len(self.specs)
+        c["camera_dropout_s"] = round(self.camera_dropout_s, 1)
+        self.camera_dropout_s = 0.0
 
         # F1 phase
         if self.schedule and self.schedule.majority(m * 60, (m + 1) * 60):
@@ -448,7 +504,8 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
 
     pose = build_pose(cfg, project_path(cfg["model"]["models_dir"]), sim)
     if frames is None:
-        frames, source_kind = open_sources([s["input"] for s in specs], [s["time_offset_s"] for s in specs])
+        frames, source_kind = open_sources([s["input"] for s in specs], [s["time_offset_s"] for s in specs],
+                                           cfg["source"].get("reconnect_timeout_s", 120))
 
     con = storage.connect(project_path(cfg["storage"]["database"]))
     purged = storage.purge_older_than(con, cfg["privacy"].get("retention_days"))
@@ -467,6 +524,7 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
     proc = SessionProcessor(cfg, con, sid, specs)
     max_min = cfg["source"].get("max_minutes")
     next_t, minute, scale, tiles = 0.0, 0, 1.0, False
+    dropped_before = 0.0
     if psutil:
         psutil.cpu_percent(interval=None)
     summary = {}
@@ -477,17 +535,24 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
             if max_min and t >= max_min * 60:
                 break
             while t >= (minute + 1) * 60:
+                st = getattr(frames, "state", None)
+                if st:
+                    total = float(sum(st["dropout_s"]))
+                    proc.camera_dropout_s, dropped_before = total - dropped_before, total
                 proc.flush_minute(minute, quiet)
                 minute += 1
                 _network_audit(approved_ips, cfg)
             t0 = time.perf_counter()
             # simulator: camera i's frame is the one captured at t + offset_i (what
             # open_sources does for real files)
-            results = [pose(fr, t=t + specs[i]["time_offset_s"], cam=i, scale=scale, tiles=tiles)
+            empty = (np.zeros((0, 17, 2)), np.zeros((0, 17)))
+            results = [empty if fr is None else
+                       pose(fr, t=t + specs[i]["time_offset_s"], cam=i, scale=scale, tiles=tiles)
                        if pose.name == "synthetic" else
                        pose(fr, scale=scale, tiles=tiles) for i, fr in enumerate(frame_list)]
             latency_ms = (time.perf_counter() - t0) * 1000
-            cls = proc.process(t, results, [fr.shape[:2] for fr in frame_list], latency_ms)
+            cls = proc.process(t, results, [(720, 1280) if fr is None else fr.shape[:2] for fr in frame_list],
+                               latency_ms)
             dt, scale, tiles = proc.next_interval(latency_ms, cls)
             next_t = t + dt
             if preview:

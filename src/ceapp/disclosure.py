@@ -42,7 +42,7 @@ from typing import Dict, Iterable, List, Optional
 # Rule: when fewer than k people are measured, ONLY the always-published columns are kept.
 ALWAYS_PUBLISHED = {
     # presence counts and run metadata: not behaviour (see docs/privacy.md, residual risks)
-    "n_frames", "people_mean", "people_max", "coverage_pct", "insufficient", "cameras",
+    "n_frames", "people_mean", "people_max", "coverage_pct", "insufficient", "cameras", "camera_dropout_s",
     # computer load: driven by the hardware and model, not by what people do
     "fps", "latency_ms_mean", "latency_ms_p95", "cpu_pct", "mem_mb", "gpu_pct",
     # instructor-provided phase (a schedule-given phase is kept; an inferred one is behaviour)

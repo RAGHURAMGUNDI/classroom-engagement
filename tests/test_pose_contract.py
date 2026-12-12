@@ -84,3 +84,15 @@ def test_batched_keypoints_match_rtmlib_per_box_loop(tmp_path):
     boxes = pose._detect(IMG, False)
     k_ref, s_ref = pose._pose(IMG, bboxes=list(boxes))
     assert np.allclose(np.asarray(k_ref).reshape(-1, 17, 2), k, atol=1e-3)
+
+
+def test_low_score_detection_is_dropped(tmp_path):
+    """The real RTMO file returns one low-score box on an empty frame (CI run): it must not become a person."""
+    from ceapp.pose import model_files
+    from ceapp.stub_onnx import rtmo_stub
+    rtmo_stub(model_files(tmp_path, "crowded")["pose"], people_model_px=(), extra_low_score_box=True)
+    k, s = RTMLibPose(tmp_path, "crowded", "cpu")(IMG)
+    assert len(k) == 0
+    rtmo_stub(model_files(tmp_path, "crowded")["pose"], extra_low_score_box=True)
+    k, s = RTMLibPose(tmp_path, "crowded", "cpu")(IMG)
+    assert len(k) == 1 and np.allclose(s, 0.9)

@@ -63,7 +63,8 @@ def model_files(models_dir: Path, preset: str) -> Dict[str, Path]:
 class RTMLibPose:
     """Real multi-person pose estimation, fully local."""
 
-    def __init__(self, models_dir: Path, preset: str = "lightweight", device: str = "cpu"):
+    def __init__(self, models_dir: Path, preset: str = "lightweight", device: str = "cpu",
+                 min_person_score: float = 0.3):
         if preset not in PRESETS:
             raise ValueError(f"Unknown preset '{preset}'. Choose from {list(PRESETS)}")
         files = model_files(models_dir, preset)
@@ -77,6 +78,9 @@ class RTMLibPose:
         self.name = f"rtmlib/{preset}"
         self.device = device
         self.device_notes: List[str] = []
+        # RTMO (checked on the real checkpoint) returns one low-score box even on an empty
+        # frame; people whose mean upper-body keypoint score is below this are dropped.
+        self.min_person_score = float(min_person_score)
         self.batch_size = 32
         self._batch_ok: Optional[bool] = None
         if spec["kind"] == "one_stage":
@@ -185,7 +189,18 @@ class RTMLibPose:
             kps, scores = self._keypoints(img, list(boxes))
         kps = np.asarray(kps, dtype=float).reshape(-1, 17, 2) / scale  # back to full-resolution pixels
         scores = np.asarray(scores, dtype=float).reshape(-1, 17)
+        return filter_people(kps, scores, self.min_person_score)
+
+
+UPPER_BODY = list(range(11))  # nose, eyes, ears, shoulders, elbows, wrists
+
+
+def filter_people(kps: np.ndarray, scores: np.ndarray, min_score: float) -> Pose:
+    """Drop detections whose mean upper-body keypoint score is below min_score."""
+    if len(kps) == 0:
         return kps, scores
+    keep = scores[:, UPPER_BODY].mean(axis=1) >= min_score
+    return kps[keep], scores[keep]
 
 
 def build_pose(cfg: Dict, models_dir: Path, sim=None):
@@ -194,5 +209,6 @@ def build_pose(cfg: Dict, models_dir: Path, sim=None):
         from .simulate import SyntheticPose
         return SyntheticPose(sim)
     if backend == "rtmlib":
-        return RTMLibPose(models_dir, cfg["model"]["preset"], cfg["model"]["device"])
+        return RTMLibPose(models_dir, cfg["model"]["preset"], cfg["model"]["device"],
+                          cfg["model"].get("min_person_score", 0.3))
     raise ValueError(f"Unknown model.backend '{backend}'")
