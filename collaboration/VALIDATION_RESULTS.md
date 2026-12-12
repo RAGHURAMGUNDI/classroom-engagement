@@ -287,3 +287,23 @@ CI job `real-models-apple-silicon`, run 48950349225, **all checks pass**.
 
 None. The multimodal and teaching-strategy features need audio approval and instructor consent before any real
 test. The protocol is in `docs/validation_protocol.md` §6b.
+
+
+# Part 3 – Round 3 (`dev/round-3-review`)
+
+## 3.1 Tests
+150 passed (was 141 before R1-02..R1-08). New: `test_indicator_gating.py` (5), change-point gap and autocorrelation tests (2), per-session consent audit (1), offline preflight / monitor / guard cleanup (6).
+
+## 3.2 Change points under autocorrelated noise, SIMULATED (100 series per row, 0.15 step)
+
+| AR ρ | False changes per series, old | Detection, old | False, new (strength 2.5) | Detection, new |
+|---|---|---|---|---|
+| 0.0 | – | – | 0.00 | 1.00 |
+| 0.6 | – | – | 0.00 | 0.96 |
+| 0.8 | 0.86 | 0.90 | 0.19 | 0.81 |
+| 0.9 | 3.99 | 0.81 | 1.19 | 0.65 |
+
+With strength 3.0: 0.05 / 0.60 at ρ = 0.8 and 0.46 / 0.43 at ρ = 0.9. Synthetic data only; real lecture noise has not been measured.
+
+## 3.3 Real data
+None. No real classroom footage, public benchmark clips or project-Mac / C-MInDS timings yet (R1-06, deferred).

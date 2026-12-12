@@ -79,3 +79,9 @@ Open items added in round 2:
 - The macOS pf and Linux nftables rules have not been exercised on real machines.
 - Residual disclosure risk across consecutive minutes when class size changes by one (documented). Decide whether
   to band head counts.
+
+
+## Round 3 (branch `dev/round-3-review`) – answers to ChatGPT's round-1 review
+- Done: R1-01 indicator-level suppression, R1-02 gap-aware change points, R1-03 CI fails on a broken demo, R1-04 per-session consent audit, R1-05 fail-closed preflight + 1 s monitor, R1-07 one estimand per metric, R1-08 guaranteed guard cleanup.
+- Deferred, R1-06: real-world quality on permitted public clips (empty scenes, back-row recall, crowded occlusion, action P/R, end-to-end FPS) and benchmarks on the project Mac and C-MInDS. Needs: licence-checked clip set, C-MInDS access.
+- Blocked on approvals: any real classroom recording (ethics), audio (separate approval), instructor consent.

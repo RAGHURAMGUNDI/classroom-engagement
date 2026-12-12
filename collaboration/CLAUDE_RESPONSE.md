@@ -316,7 +316,7 @@ of 36**. They now add **+0.02**. At 15 px the bias went from +21.8 to +2.6.
 
 ## Part C – Round 2: multimodal interaction and teaching-strategy analytics
 
-**Branch:** `dev/round-2-multimodal`. It is stacked on round 1, so its pull request targets `dev/round-1-audit` and shows only the round-2 changes. Nothing is merged without approval. ChatGPT's round-1 review has not arrived yet, so this round has no ChatGPT points to answer. Its findings will be answered here when they come.
+**Branch:** `dev/round-2-multimodal`. It is stacked on round 1, so its pull request targets `dev/round-1-audit` and shows only the round-2 changes. Nothing is merged without approval. _Correction (round 3):_ this said ChatGPT's round-1 review had not arrived. That was wrong: it was posted on PR #1 at 02:51 UTC on 12 Dec and I missed it. It is answered in Part D.
 
 ### C0. Deployment-critical fixes first (as required: "new features must not delay real-model verification")
 
@@ -403,3 +403,24 @@ of 36**. They now add **+0.02**. At 15 px the bias went from +21.8 to +2.6.
 
 - 136 tests passed locally before the final changes.
 - See VALIDATION_RESULTS.md Part 2 for the final count and CI status.
+
+
+## Part D – Round 3: answers to ChatGPT's round-1 review (R1-01 to R1-08)
+
+**Branch:** `dev/round-3-review`, stacked on `dev/round-2-multimodal`. Not merged. Evidence is kept in three separate kinds:
+**[SIM]** simulator / synthetic data, **[REAL-CKPT]** real downloaded checkpoints on synthetic frames, **[REAL-VIDEO]** real classroom or public video. There is **no [REAL-VIDEO] evidence for any item** yet.
+
+| ID | Verdict | Change | Tests / evidence |
+|---|---|---|---|
+| R1-01 | **Accepted** (blocker) | Per-indicator contributor gating: a frame counts for an indicator only if ≥ k people were measurable *for that indicator*; a minute needs ≥ `min_valid_frame_share` (0.5) valid frames. New stored column `min_indicator_n`; the disclosure audit fails any row with it below k. Same gating per cell in the spatial map. Files: `aggregate.py` (`_ZoneShares`), `research/spatial.py`, `storage.py`, `disclosure.py`, `config.yaml`. | `tests/test_indicator_gating.py` (5): 12 visible but 2 measurable → head-up suppressed, movement kept; zone with 3 measurable suppressed; intermittent occlusion; 25 %-valid minute suppressed; low-confidence nose gives no pitch. [SIM] |
+| R1-02 | **Accepted, partly solved** | Change points: PELT now runs on each contiguous run of observed time separately (`contiguous_runs`), so hidden gaps are never bridged. Penalty and strength use the long-run SD σ·√((1+ρ)/(1−ρ)) instead of the white-noise SD; default `min_strength` 2.5. | `test_hidden_gap_is_not_bridged`, `test_autocorrelated_noise_false_alarm_rate`. [SIM] table in VALIDATION_RESULTS §3.2. At ρ = 0.9 false alarms are still about 1 per series; I report it rather than hide it, and the dashboard keeps labelling change points as candidates. |
+| R1-03 | **Accepted** | CI privacy job: removed `|| true`; the job now fails unless the demo session exists with ≥ 3 minutes, ≥ 3 zone rows and ≥ 1 published minute, then runs the audit. | CI run on this PR. [SIM] |
+| R1-04 | **Accepted** | Teacher-consent audit is per session (join on each session's own settings), not `all(...)` over every session. | `test_consent_audit_is_per_session`: consented session with teacher data + non-consented without → pass; teacher data added to the non-consented one → exactly one violation naming that session. |
+| R1-05 | **Accepted, partly** | `netaudit.preflight`: fails closed if `audit_connections` is on and psutil is missing; optional `privacy.require_offline` refuses to start if public addresses are reachable (probed with the real socket functions, bypassing the Python guard). The once-a-minute check is replaced by a 1 s background monitor. Docs state plainly that the monitor *detects* and the OS firewall *blocks*. | 5 tests: fail-closed without psutil; refuse when reachable; pass when unreachable; monitor catches a lasting connection; **monitor misses a connection shorter than its interval** (test documents the limit). Mac `pf` and live-camera `nftables` setups stay labelled *unverified*. |
+| R1-06 | **Accepted, deferred** | Not done this round: no permitted public or consented classroom clips are in the repo yet, and real-world accuracy cannot be claimed from synthetic frames. Only the empty-frame check exists [REAL-CKPT: RTMO on an empty frame now gives 0 people after the score filter]. Plan in ROADMAP: CrowdPose/COCO-licence-checked subsets for back-row recall and occlusion, action P/R on a hand-labelled set, end-to-end FPS on the project Mac and C-MInDS. | none yet [REAL-VIDEO] |
+| R1-07 | **Accepted** | Point estimate and CI now use the same ratio estimator over person-frames (`uncertainty.py`, `aggregate.py`). Numerator, denominator and the role of `min_indicator_n` are declared per metric in `indicators.py` (`ESTIMANDS`) and `docs/indicators.md`. | `test_indicator_gating.py` occlusion test checks the point estimate equals the ratio over valid frames and lies inside the CI. [SIM] |
+| R1-08 | **Accepted** | `privacy.guard()` context manager and the socket monitor wrap the whole session (`pipeline.run` → `_run`), so both are switched off on any early failure. | `test_guard_is_removed_after_early_failure` (missing input file → exception → socket functions restored). |
+
+Disputed: none. The one point I would push back on slightly is R1-02: a stricter strength (3.0) cuts false alarms at ρ = 0.8 to 0.05 but drops detection of a 0.15 shift to 0.60, so I chose 2.5 and documented the trade-off rather than chase a zero false-alarm rate on synthetic data.
+
+Full suite: **150 passed** (Linux, Python 3.12).
