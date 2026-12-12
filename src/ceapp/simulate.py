@@ -348,15 +348,17 @@ def noisy_homography(h_room_to_img: np.ndarray, noise_px: float, rng, n_pts: int
 
 def demo_setup(minutes: float = 45, cameras: int = 1, seed: int = 7, use_schedule: bool = False,
                rows: int = 6, cols: int = 6, occlusion_drop: float = 0.6, calib_noise_px: float = 0.0,
-               cam_delay_s=None, cam_jitter_s=None, cam_fov_x=None, time_offset_s=None, calib_points: int = 6):
+               cam_delay_s=None, cam_jitter_s=None, cam_fov_x=None, time_offset_s=None, calib_points: int = 6,
+               schedule=None):
     """Config overrides + simulator for a demo/validation run. Returns (overrides, sim).
 
     calib_noise_px: pixel error of the clicked calibration points (0 = exact homography).
     cam_delay_s / cam_jitter_s / cam_fov_x: simulated camera latency, jitter and field of view.
     time_offset_s: the per-camera offset correction given to the app (None = no correction).
     """
+    kw = {"schedule": [tuple(r) for r in schedule]} if schedule else {}
     sim = SimClassroom(cameras=cameras, seed=seed, rows=rows, cols=cols, occlusion_drop=occlusion_drop,
-                       cam_delay_s=cam_delay_s, cam_jitter_s=cam_jitter_s, cam_fov_x=cam_fov_x)
+                       cam_delay_s=cam_delay_s, cam_jitter_s=cam_jitter_s, cam_fov_x=cam_fov_x, **kw)
     crng = np.random.default_rng(seed + 1000)
     cams = []
     for i, h in enumerate(sim.H):
@@ -380,3 +382,21 @@ def demo_setup(minutes: float = 45, cameras: int = 1, seed: int = 7, use_schedul
     if use_schedule:
         over["context"] = {"schedule": [list(r) for r in sim.schedule]}
     return over, sim
+
+
+def random_schedule(minutes: float, seed: int):
+    """A random lesson plan: segments of 3-10 minutes with random activities (no fixed order),
+    so phase models cannot exploit a single fixed timetable."""
+    rng = np.random.default_rng(seed)
+    phases = ["lecture", "individual_work", "discussion", "qa"]
+    out, t, prev = [], 0.0, None
+    while t < minutes * 60:
+        p = rng.choice([q for q in phases if q != prev] if prev else phases, p=None)
+        d = float(rng.uniform(3, 10)) * 60
+        if rng.random() < 0.15 and out:
+            out.append((t, t + 60.0, "transition"))
+            t += 60.0
+        out.append((t, min(t + d, minutes * 60), str(p)))
+        t += d
+        prev = p
+    return out

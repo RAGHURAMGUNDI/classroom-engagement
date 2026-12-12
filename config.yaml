@@ -213,3 +213,50 @@ changepoint:
   min_delta_movement: 0.03
   cusum_k: 0.5
   cusum_h: 5.0
+
+# ---------------------------------------------------------------------------
+# Optional audio (Feature: multimodal classroom interaction). OFF by default.
+# Needs institutional approval: set BOTH enabled and approved to true. Only speech /
+# no-speech activity and sound levels are computed per approved microphone channel;
+# no transcription, no speaker or voice identification, no emotion recognition, no
+# audio is ever written. The instructor channel is used only with teacher.consent.
+audio:
+  enabled: false
+  approved: false
+  source: null                # an approved .wav recording, or "device:<name or index>" (needs sounddevice)
+  channels:                   # channel index of each approved microphone
+    instructor: 0             # lapel microphone of the instructor
+    classroom: 1              # room microphone
+  device_rate: 48000
+  vad: energy                 # energy (built in) | webrtc (webrtcvad-wheels) | silero (python download_models.py --vad)
+  speech_threshold: 0.5
+  leak_margin_db: 6           # room speech must exceed the instructor's leaked voice by this much
+  turn_gap_s: 1.5             # silent gaps shorter than this do not end a turn
+  min_turn_s: 1.0
+  smooth_frames: 5            # median smoothing of speech decisions (x 32 ms)
+  sync:                       # t_video = offset_s + (1 + drift_ppm/1e6) * t_audio
+    offset_s: 0.0             # measure with estimate_av_sync.py (clap at start and end)
+    drift_ppm: 0.0
+
+# Multimodal teaching-phase fusion (vision + audio if available + instructor-marked events)
+multimodal:
+  enabled: true
+  stay: 0.85                  # temporal smoothing: probability that the phase continues
+  params_file: null           # JSON fitted on independently annotated lessons (evaluate_multimodal.py --fit)
+
+# Teaching Strategy Response Analytics (needs teacher.consent: the instructor's teaching is analysed)
+strategy:
+  enabled: true
+  annotations_csv: null       # INDEPENDENT reference: start_s,end_s,activity (board_teaching, presentation,
+                              # questioning, group_discussion, independent_problem_solving, transition)
+  events_csv: null            # optional instructor/observer events: t_s,event (e.g. question_posed, poll_start)
+  pre_s: 30                   # baseline window before each event
+  post_s: 90                  # response window after each event
+  lag_s: 5
+  bin_s: 5
+  min_events: 3               # fewer events of a type in a lecture: nothing stored
+  reliable_events: 8          # below this a lecture's result is flagged "few events": pool across lectures
+  avoid_s: 30                 # pseudo-events for the matched baseline keep this far from real events
+  n_null: 500                 # context-matched pseudo-events for the baseline comparison
+  band_z: 2.0
+  auto_report: false          # write outputs/reports/session_<id>.html after each session

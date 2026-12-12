@@ -54,6 +54,27 @@ CREATE TABLE IF NOT EXISTS spatial_cells (
     window_start_s REAL, row INTEGER, col INTEGER,
     people_mean REAL, head_up_pct REAL, hand_rate REAL, movement REAL
 );
+CREATE TABLE IF NOT EXISTS activity_segments (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    start_s REAL, end_s REAL, activity TEXT, source TEXT
+);
+CREATE TABLE IF NOT EXISTS strategy_responses (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    event_type TEXT, indicator TEXT, zone TEXT, source TEXT, context_activity TEXT,
+    n_events INTEGER, n_blocks INTEGER, delta REAL, ci_low REAL, ci_high REAL,
+    latency_s REAL, magnitude REAL, duration_s REAL, recovery_s REAL,
+    matched_null REAL, excess REAL, matched_p REAL, autocorr REAL
+);
+CREATE TABLE IF NOT EXISTS response_curves (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    event_type TEXT, indicator TEXT, zone TEXT, offset_s REAL, mean REAL, ci_low REAL, ci_high REAL,
+    n_events INTEGER
+);
+CREATE TABLE IF NOT EXISTS activity_comparisons (
+    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    indicator TEXT, activity_a TEXT, activity_b TEXT, n_a INTEGER, n_b INTEGER,
+    diff REAL, ci_low REAL, ci_high REAL
+);
 CREATE TABLE IF NOT EXISTS event_log (
     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     t_s REAL, event_type TEXT, source TEXT
@@ -92,6 +113,15 @@ MINUTE_COLS: Dict[str, str] = {
     "latency_ms_mean": "REAL", "latency_ms_p95": "REAL", "cpu_pct": "REAL", "mem_mb": "REAL", "gpu_pct": "REAL",
     # F10 online change alerts (+1 up, -1 down, 0 none)
     "cusum_head_up": "INTEGER", "cusum_facing_front": "INTEGER", "cusum_movement": "INTEGER",
+    # Multimodal: audio activity (optional; class-level, no audio stored)
+    "audio_available": "INTEGER", "audio_channels": "TEXT", "audio_speech_pct": "REAL", "audio_silence_pct": "REAL",
+    "audio_instructor_pct": "REAL", "audio_class_pct": "REAL", "audio_overlap_pct": "REAL",
+    "audio_speech_silence_ratio": "REAL", "audio_turns": "INTEGER", "audio_turn_mean_s": "REAL",
+    "audio_class_turn_mean_s": "REAL", "audio_rel_activity_db": "REAL", "audio_snr_db": "REAL",
+    "audio_clipping_pct": "REAL",
+    # Multimodal phase fusion
+    "phase_mm": "TEXT", "phase_mm_confidence": "REAL", "phase_mm_entropy": "REAL",
+    "modality_disagreement": "REAL", "modality_conflict": "INTEGER", "modalities_used": "TEXT",
     # F8 interval provenance
     "ci_method": "TEXT", "id_fragmentation": "REAL",
 }
