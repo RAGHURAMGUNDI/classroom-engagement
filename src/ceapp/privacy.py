@@ -92,3 +92,19 @@ def disable() -> None:
 
 def is_enabled() -> bool:
     return _ENABLED
+
+
+from contextlib import contextmanager  # noqa: E402
+
+
+@contextmanager
+def guard(allowed_hosts: Iterable[str] = (), active: bool = True):
+    """Context-managed network guard (review R1-08): always switched off again, also when the
+    session fails early (bad camera, missing model, keyboard interrupt)."""
+    if active:
+        enable(allowed_hosts)
+    try:
+        yield
+    finally:
+        if active:
+            disable()

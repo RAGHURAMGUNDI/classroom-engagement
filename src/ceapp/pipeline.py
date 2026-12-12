@@ -538,7 +538,7 @@ class SessionProcessor:
             scale = 1.0 if ind == "movement" else 100.0
             min_delta = cp.get("min_delta_movement", 0.03) if ind == "movement" else cp.get("min_delta_pct", 8) / 100
             for ch in f10.detect_changes(ts, vals, cp.get("penalty_beta", 3.0), cp.get("min_segment_bins", 6),
-                                         cp.get("min_strength", 3.0), min_delta):
+                                         cp.get("min_strength", 2.5), min_delta):
                 changes.append({"indicator": ind, "t_s": round(ch["t_s"], 1),
                                 "mean_before": round(ch["mean_before"] * scale, 3),
                                 "mean_after": round(ch["mean_after"] * scale, 3),
@@ -644,18 +644,27 @@ class SessionProcessor:
 
 def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool = False,
         quiet: bool = False, sim=None, sim_audio=None) -> int:
-    """Process a source and return the new session id."""
+    """Process a source and return the new session id.
+
+    Order (review R1-05/R1-08): camera allowlist -> preflight (fail closed) -> Python guard and
+    OS socket monitor as context managers, so both are always stopped, also on early failure."""
     specs = camera_specs(cfg)
     # Network cameras must be listed explicitly (privacy.approved_camera_hosts) and be
     # on the private local network; nothing is allowed automatically from a URL.
     approved = cfg["privacy"].get("approved_camera_hosts") or []
     cam_hosts = netaudit.check_camera_inputs([s["input"] for s in specs], approved)
     approved_ips = netaudit.resolve_hosts(cam_hosts)
-    if cfg["privacy"]["block_network"]:
-        # Second line of defence only; the first is the operating system
-        # (docs/offline_deployment.md).
-        privacy.enable(cam_hosts + sorted(approved_ips))
+    audit_on = bool(cfg["privacy"].get("audit_connections", True))
+    netaudit.preflight(bool(cfg["privacy"].get("require_offline", False)), audit_on)
+    from contextlib import nullcontext
+    monitor = netaudit.Monitor(approved_ips, cfg["privacy"].get("audit_interval_s", 1.0)) if audit_on else nullcontext()
+    # The Python guard is a second line of defence only; the first is the operating system
+    # (docs/offline_deployment.md).
+    with privacy.guard(cam_hosts + sorted(approved_ips), active=bool(cfg["privacy"]["block_network"])), monitor as mon:
+        return _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon)
 
+
+def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -> int:
     pose = build_pose(cfg, project_path(cfg["model"]["models_dir"]), sim)
     if frames is None:
         frames, source_kind = open_sources([s["input"] for s in specs], [s["time_offset_s"] for s in specs],
@@ -696,6 +705,10 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
                 continue
             if max_min and t >= max_min * 60:
                 break
+            if mon is not None and getattr(mon, "violation", None):
+                raise NetworkViolation(
+                    "Stopped: the operating system reports a network connection that is neither local nor an "
+                    f"approved classroom camera: {mon.violation}. See docs/offline_deployment.md.")
             while t >= (minute + 1) * 60:
                 st = getattr(frames, "state", None)
                 if st:
@@ -703,7 +716,6 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
                     proc.camera_dropout_s, dropped_before = total - dropped_before, total
                 proc.flush_minute(minute, quiet)
                 minute += 1
-                _network_audit(approved_ips, cfg)
             t0 = time.perf_counter()
             # simulator: camera i's frame is the one captured at t + offset_i (what
             # open_sources does for real files)
@@ -756,17 +768,6 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
 
 class NetworkViolation(RuntimeError):
     pass
-
-
-def _network_audit(approved_ips, cfg) -> None:
-    """Ask the OS for every socket this process holds (also native ones) once a minute."""
-    if not cfg["privacy"].get("audit_connections", True) or psutil is None:
-        return
-    found = netaudit.audit(approved_ips)
-    if found["violation"]:
-        raise NetworkViolation(
-            "Stopped: the operating system reports a network connection that is neither local nor an "
-            f"approved classroom camera: {found['violation']}. See docs/offline_deployment.md.")
 
 
 def _show_preview(frame, kps, scores, cfg) -> None:

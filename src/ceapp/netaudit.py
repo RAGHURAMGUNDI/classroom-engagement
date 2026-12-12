@@ -21,7 +21,7 @@ from __future__ import annotations
 import ipaddress
 import os
 import socket
-from typing import Dict, Iterable, List, Set
+from typing import Dict, Iterable, List, Optional, Set
 from urllib.parse import urlparse
 
 
@@ -124,6 +124,79 @@ def classify(conns: List[Dict], approved_ips: Set[str]) -> Dict[str, List[Dict]]
 
 def audit(approved_ips: Set[str], pid: int = None) -> Dict[str, List[Dict]]:
     return classify(connections(pid), approved_ips)
+
+
+class OfflineCheckFailed(RuntimeError):
+    pass
+
+
+def preflight(require_offline: bool, audit_enabled: bool, probes=(("1.1.1.1", 443), ("8.8.8.8", 53)),
+              timeout: float = 2.0) -> Dict[str, object]:
+    """Checks before a session starts (review R1-05).
+
+    - audit_enabled but psutil missing -> fail closed (OfflineCheckFailed), never skip silently;
+    - require_offline -> try to reach public addresses with the ORIGINAL socket functions (the
+      Python guard is bypassed on purpose); if any connects, the machine is online: refuse.
+    """
+    out: Dict[str, object] = {"psutil": True, "internet_reachable": None}
+    if audit_enabled:
+        try:
+            import psutil  # noqa: F401
+        except ImportError:
+            raise OfflineCheckFailed("privacy.audit_connections is on but psutil is not installed; "
+                                     "install it (pip install -r requirements.txt) or the session will not start.")
+    if require_offline:
+        from . import privacy
+        reach = False
+        for host, port in probes:
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.settimeout(timeout)
+                privacy._ORIGINAL_CONNECT(s, (host, port))
+                reach = True
+            except OSError:
+                pass
+            finally:
+                s.close()
+        out["internet_reachable"] = reach
+        if reach:
+            raise OfflineCheckFailed("privacy.require_offline is on, but this machine can reach the internet. "
+                                     "Start the session inside the offline setup (docs/offline_deployment.md).")
+    return out
+
+
+class Monitor:
+    """Background thread asking the OS for this process's sockets every `interval` seconds.
+
+    Finer than the old once-a-minute check, but still a DETECTOR: a connection that opens and
+    closes between two looks is not seen. Blocking is the operating system's job."""
+
+    def __init__(self, approved_ips: Set[str], interval: float = 1.0):
+        import threading
+        self.approved_ips, self.interval = approved_ips, interval
+        self.violation: Optional[List[Dict]] = None
+        self.checks = 0
+        self._stop = threading.Event()
+        self._t = threading.Thread(target=self._loop, daemon=True)
+
+    def _loop(self):
+        while not self._stop.is_set():
+            try:
+                found = audit(self.approved_ips)
+                self.checks += 1
+                if found["violation"] and self.violation is None:
+                    self.violation = found["violation"]
+            except Exception:
+                pass
+            self._stop.wait(self.interval)
+
+    def __enter__(self):
+        self._t.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        self._t.join(timeout=2 * self.interval + 1)
 
 
 if __name__ == "__main__":   # python -m ceapp.netaudit --pid 1234 [--camera 192.168.1.50]

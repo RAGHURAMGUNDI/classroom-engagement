@@ -83,3 +83,7 @@ with Python sockets and with `curl` (native code). It must print
 - The per-minute audit is a detector, not a blocker. A short connection that opens and closes between two checks would not be seen. The OS rules in A, B or C are what actually block traffic.
 - The Mac pf method and nftables rules were written to the documented syntax but **could not be exercised in this development environment** (no root and no macOS). Test them on the deployment machine with `deploy/check_offline.py` before the first real session.
 - The Streamlit dashboard binds to `127.0.0.1` only (`.streamlit/config.toml`). Do not change that to `0.0.0.0`.
+
+## Monitoring is not blocking (round 3)
+
+The app checks its own sockets with the operating system every second (`privacy.audit_interval_s`) and stops if one goes anywhere other than localhost or an approved camera. This is a detector: a connection that opens and closes between two checks is not seen (there is a test that shows this). Blocking is the job of the OS firewall or network namespace described above. Set `privacy.require_offline: true` on the pilot machine so a session refuses to start if the internet is reachable. The macOS `pf` setup and live-camera `nftables` rules are still **unverified** on real hardware.
