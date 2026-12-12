@@ -93,13 +93,14 @@ def main():
         "delta_ci_coverage": float(np.mean(cover))}
 
     # B. no effect: false positive rates
-    fp_matched, fp_naive, fp_ci = [], [], []
+    fp_matched, fp_naive, fp_ci, fp_lat = [], [], [], []
     for _ in range(a.reps):
         ev = make_events(rng, 12, 120, 3400, 200)
         t, s = series(rng, 720, a.rho, 0.05, ev, M=0.0)
         r = an.analyse_event_type(t, s, ev, segs, "presentation", ev)
         fp_matched.append(r["matched_p"] is not None and r["matched_p"] < 0.05)
         fp_ci.append(not (r["delta_ci"][0] <= 0 <= r["delta_ci"][1]))
+        fp_lat.append(r["latency_s"] is not None)
         # naive: all post bins vs all pre bins as independent samples (Welch z)
         pre = np.concatenate([s[(t >= e - an.pre) & (t < e)] for e in ev])
         post = np.concatenate([s[(t >= e + an.lag) & (t < e + an.post)] for e in ev])
@@ -108,6 +109,7 @@ def main():
     out["B_no_effect_false_positive_rate"] = {"context_matched_test": float(np.mean(fp_matched)),
                                               "block_bootstrap_ci_excludes_0": float(np.mean(fp_ci)),
                                               "naive_independent_bins_test": float(np.mean(fp_naive)),
+                                              "spurious_latency_found": float(np.mean(fp_lat)),
                                               "nominal": 0.05}
 
     # C. overlapping windows (events 40-80 s apart): block vs plain event bootstrap

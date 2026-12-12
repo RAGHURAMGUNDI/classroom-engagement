@@ -47,12 +47,14 @@ def from_events(t_audio: Sequence[float], t_video: Sequence[float]) -> AVClock:
     return AVClock(a, b)
 
 
-def clap_onsets(levels_db: Sequence[float], dt: float, jump_db: float = 20.0, refractory_s: float = 2.0) -> List[float]:
-    """Times of sudden level jumps (>= jump_db within one frame) - candidate sync claps."""
+def clap_onsets(levels_db: Sequence[float], dt: float, jump_db: float = 20.0, refractory_s: float = 2.0,
+                min_level_db: float = -20.0) -> List[float]:
+    """Times of sudden, loud level jumps (>= jump_db within one frame, reaching at least
+    min_level_db) - candidate sync claps. Speech onsets are rarely that sudden AND that loud."""
     l = np.asarray(levels_db, float)
     out, last = [], -1e9
     for i in range(1, len(l)):
-        if l[i] - l[i - 1] >= jump_db and i * dt - last >= refractory_s:
+        if l[i] - l[i - 1] >= jump_db and l[i] >= min_level_db and i * dt - last >= refractory_s:
             out.append(i * dt)
             last = i * dt
     return out

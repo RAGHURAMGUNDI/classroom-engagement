@@ -20,8 +20,10 @@ Definitions (event e at time t_e, grid step h = 5 s, windows: pre P, post Q, lag
   mean curve      R(tau) = mean_e r_e(tau);  95% CI by cluster bootstrap over events, where events
                   whose windows overlap form one cluster (block bootstrap)
   effect          Delta_e = mean s on [t_e + L, t_e + Q] - b_e;  Delta = mean_e Delta_e
-  noise band      +/- z * sigma_pre, sigma_pre = SD of the pre-event part of R, inflated by
-                  sqrt((1 + rho) / (1 - rho)) for the lag-1 autocorrelation rho of the series
+  noise band      +/- z * sigma * sqrt((1 + rho) / (1 - rho)) / sqrt(B), where sigma and rho are the
+                  noise SD and lag-1 autocorrelation of the series around a running median (so
+                  slow teaching-phase level changes are not counted as noise) and B is the number
+                  of independent event clusters (the band is for the MEAN curve)
   latency         first tau >= 0 where |R| exceeds the band for >= 2 consecutive bins
   magnitude       R at the bin of largest |R| after the latency (signed)
   duration        length of the first contiguous run outside the band, starting at the latency
@@ -266,10 +268,13 @@ class StrategyAnalyzer:
         blocks = clusters(kept, self.pre + self.post)
         boot = block_bootstrap(C, blocks, lambda c: np.nanmean(c, axis=0), seed=self.seed)
         lo, hi = np.nanpercentile(boot, [2.5, 97.5], axis=0)
-        rho = lag1(s)
-        pre_part = R[taus < 0]
-        sd = float(np.nanstd(pre_part)) if np.isfinite(pre_part).sum() > 2 else float(np.nanstd(s))
-        band = self.z * sd * math.sqrt((1 + rho) / (1 - rho))
+        # Noise model of the series around a running median (so teaching-phase level changes do not
+        # count as autocorrelated noise), then the band for the MEAN curve of n events:
+        # z * sigma * sqrt((1 + rho) / (1 - rho)) / sqrt(n_blocks).
+        from .changepoint import noise_model
+        fin = s[np.isfinite(s)]
+        sigma, rho = noise_model(fin, 13) if len(fin) > 10 else (float(np.nanstd(s)), 0.0)
+        band = self.z * sigma * math.sqrt((1 + rho) / (1 - rho)) / math.sqrt(max(len(blocks), 1))
         post_sel = (taus >= self.lag) & (taus < self.post)
         deltas = np.nanmean(C[:, post_sel], axis=1)
         delta = float(np.nanmean(deltas))

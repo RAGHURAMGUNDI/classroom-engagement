@@ -737,6 +737,19 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
                 pass
     if not quiet and summary:
         print(f"Change points found: {len(summary['change_points'])} | response summaries: {len(summary['responses'])}")
+    if cfg.get("strategy", {}).get("auto_report"):
+        try:
+            from .report import build_report
+            out = project_path("outputs") / "reports" / f"session_{sid}.html"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            c2 = storage.connect(project_path(cfg["storage"]["database"]))
+            out.write_text(build_report(c2, sid, cfg["privacy"]["min_group_size"]), encoding="utf-8")
+            c2.close()
+            if not quiet:
+                print(f"Post-lecture report: {out}")
+        except Exception as e:
+            if not quiet:
+                print(f"Report not written: {e}")
     return sid
 
 
