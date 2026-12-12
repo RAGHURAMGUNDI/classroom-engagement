@@ -25,6 +25,8 @@ from urllib.parse import urlparse
 import numpy as np
 
 from . import disclosure, netaudit, privacy, storage
+from .audio.activity import AudioActivity
+from .research import multimodal as fmm
 from .aggregate import MinuteAggregator, zone_of
 from .config import project_path
 from .features import PersonFeatures, movement, person_features
@@ -62,7 +64,8 @@ def _open_one(src):
     return cv2.VideoCapture(str(path)), "file"
 
 
-def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None
+def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None, reconnect_timeout_s: float = 120.0,
+                 opener=None, sleep=time.sleep, clock=time.time
                  ) -> Tuple[Iterator[Tuple[float, List[np.ndarray]]], str]:
     """Yield (t, [frame per camera]). Files are read in lock-step by video time.
 
@@ -70,23 +73,38 @@ def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None
     than camera 0's (e.g. it started earlier or lags). File i is read at t + offsets[i].
     Measure it with estimate_camera_offsets.py. Live streams are read as they arrive
     (offset correction for live streams is not implemented yet: see collaboration/ROADMAP.md).
+
+    Live streams that drop are re-opened with exponential backoff (1, 2, 4 ... 10 s).
+    While a camera is down its frame is None (the pipeline treats it as "no people seen"
+    and records the outage). The session stops only if a camera stays down longer than
+    reconnect_timeout_s. The dropout seconds are available as gen.dropout_s.
     """
     offsets = list(offsets or [0.0] * len(inputs))
+    opener = opener or _open_one
     import cv2
 
-    caps = [_open_one(s) for s in inputs]
+    caps = [list(opener(s)) for s in inputs]
     for (cap, _), s in zip(caps, inputs):
         if not cap.isOpened():
             raise RuntimeError(f"Could not open video source: {s}")
     kind = caps[0][1]
+    state = {"dropout_s": [0.0] * len(caps), "reconnects": [0] * len(caps)}
+
+    def reopen(i):
+        caps[i][0].release()
+        caps[i] = list(opener(inputs[i]))
+        return caps[i][0].isOpened()
 
     def gen():
         fps = [(c.get(cv2.CAP_PROP_FPS) or 30.0) for c, _ in caps]
-        idx, start = 0, time.time()
+        idx, start = 0, clock()
         last = [None] * len(caps)
+        down_since = [None] * len(caps)
+        next_try = [0.0] * len(caps)
+        backoff = [1.0] * len(caps)
         try:
             while True:
-                t = idx / fps[0] if kind == "file" else time.time() - start
+                t = idx / fps[0] if kind == "file" else clock() - start
                 ok_all = True
                 for i, (cap, k) in enumerate(caps):
                     if k == "file":  # advance this file to time t
@@ -96,21 +114,58 @@ def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None
                                 ok_all = False
                                 break
                             last[i] = fr
-                    else:
-                        ok, fr = cap.read()
-                        ok_all = ok_all and ok
-                        last[i] = fr if ok else last[i]
+                        continue
+                    now = clock()
+                    if down_since[i] is not None:
+                        if now - down_since[i] > reconnect_timeout_s:
+                            raise RuntimeError(f"Camera {i} has been unreachable for more than "
+                                               f"{reconnect_timeout_s:.0f} s; stopping (data so far is saved).")
+                        if now >= next_try[i] and reopen(i):
+                            state["dropout_s"][i] += now - down_since[i]
+                            state["reconnects"][i] += 1
+                            down_since[i], backoff[i] = None, 1.0
+                        else:
+                            if now >= next_try[i]:
+                                next_try[i] = now + backoff[i]
+                                backoff[i] = min(backoff[i] * 2, 10.0)
+                            last[i] = None
+                            continue
+                    ok, fr = caps[i][0].read()
+                    if ok:
+                        last[i] = fr
+                    else:                       # stream dropped: start reconnecting
+                        down_since[i], next_try[i], last[i] = now, now + backoff[i], None
                 if not ok_all:
                     break
                 idx += 1
-                if any(f is None for f in last):
+                if kind == "file" and any(f is None for f in last):
                     continue  # a camera with a negative offset has no frame yet
+                if kind != "file" and all(f is None for f in last):
+                    sleep(0.2)
+                    continue  # every camera is down: wait
                 yield t, list(last)
         finally:
             for cap, _ in caps:
                 cap.release()
 
-    return gen(), kind
+    g = gen()
+    return _SourceIter(g, state), kind
+
+
+class _SourceIter:
+    """Iterator over frames that also exposes camera outage statistics."""
+
+    def __init__(self, gen, state):
+        self._gen, self.state = gen, state
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self._gen)
+
+    def close(self):
+        self._gen.close()
 
 
 def synthetic_source(minutes: float, fps: float = 6.0, cameras: int = 1, size=(720, 1280)):
@@ -169,6 +224,10 @@ class SessionProcessor:
         self.min_group = cfg["privacy"]["min_group_size"]
         self.teacher_consent = bool(cfg.get("teacher", {}).get("consent", False))
         self.suppressed_minutes = set()   # minutes whose behaviour was not published (R1)
+        self.mm_rows: List = []           # (minute, row, events) for end-of-session smoothing
+        self.zone_series: Dict[str, list] = {}
+        self.zone_hidden: Dict[int, set] = {}
+        self.camera_dropout_s = 0.0       # seconds of camera outage in the current minute (reconnection)
         self.tracker = Tracker(cfg)
         self.agg = MinuteAggregator(cfg)
         self.actions = f05.ActionCounter(cfg, self._skeleton_model())
@@ -188,6 +247,16 @@ class SessionProcessor:
         self.schedule = self._schedule()
         self.events_ext = self._external_events()
         self._ext_i = 0
+        self.events_minute: List[str] = []          # instructor-marked event kinds this minute
+        # Optional audio (off by default; needs audio.enabled AND audio.approved).
+        self.audio_feed = None
+        self.audio = AudioActivity(cfg)
+        self.audio_bins: Dict[int, list] = {}       # 10 s bins: [class speech frames, inst frames, frames]
+        mm = cfg.get("multimodal", {})
+        self.mm_enabled = mm.get("enabled", True)
+        self.mm = fmm.MultimodalPhaseFusion(stay=mm.get("stay", 0.85))
+        if mm.get("params_file"):
+            self.mm = fmm.load_models(project_path(mm["params_file"]), stay=mm.get("stay", 0.85))
         self.minute_rows: List[Dict] = []
         self.fusion_acc: List[Dict] = []
         self.teacher_events_minute = 0
@@ -252,6 +321,7 @@ class SessionProcessor:
                 self._event(t, ev, "skeleton")
         while self._ext_i < len(self.events_ext) and self.events_ext[self._ext_i][0] <= t:
             self._event(*self.events_ext[self._ext_i], "log")
+            self.events_minute.append(self.events_ext[self._ext_i][1])
             self._ext_i += 1
         self.fusion_acc.append(f02.fusion_stats(people))
         excl = cfg.get("accessibility", {}).get("exclude_regions") or []
@@ -308,6 +378,10 @@ class SessionProcessor:
         cls = {"head_up": mean("p_head_up"), "facing_front": mean("p_facing"),
                "looking_down": mean("p_looking_down"), "movement": mean("movement")}
         self.response.add_frame(t, cls)
+        # zone series for Teaching Strategy Analytics (in memory; R1 per frame and zone)
+        for z in ("front", "middle", "back"):
+            zv = [s_["p_head_up"] for s_ in posture if s_["zone"] == z and s_.get("p_head_up") is not None]
+            self.zone_series.setdefault(z, []).append((t, float(np.mean(zv)) if len(zv) >= self.min_group else None))
         self.bins.add(t, cls)
         self.last_sw = [p.shoulder_width for p in people if p.cam == 0]
         self.processed += 1
@@ -337,6 +411,25 @@ class SessionProcessor:
                           [dict(c, window_start_s=win["window_start_s"]) for c in win["cells"]])
 
     # -- per minute
+    def add_audio(self, t_video: float) -> None:
+        """Pull audio activity up to video time t (frames are VAD results, never samples)."""
+        if self.audio_feed is None:
+            return
+        for tv, inst, room in self.audio_feed.pull_until(t_video):
+            self.audio.add(tv, inst, room)
+            b = self.audio_bins.setdefault(int(tv // 10), [0, 0, 0])
+            th = self.audio.theta
+            b[0] += int(room is not None and room[0] >= th and not (inst is not None and inst[0] >= th))
+            b[1] += int(inst is not None and inst[0] >= th)
+            b[2] += 1
+
+    def audio_series(self, which: str = "class"):
+        """10 s bins of class-only speech share (or instructor speech share), for response curves."""
+        ks = sorted(self.audio_bins)
+        i = 0 if which == "class" else 1
+        return [(k + 0.5) * 10 for k in ks], [self.audio_bins[k][i] / self.audio_bins[k][2]
+                                              if self.audio_bins[k][2] else None for k in ks]
+
     def flush_minute(self, m: int, quiet: bool = True) -> Dict:
         data = self.agg.flush()
         c = data["class"]
@@ -355,6 +448,22 @@ class SessionProcessor:
         c["occlusion_pct"] = round(float(np.mean([f["occlusion_pct"] for f in fa])), 1) if fa else None
         c["multi_view_pct"] = round(float(np.mean([f["multi_view_pct"] for f in fa])), 1) if fa else None
         c["cameras"] = len(self.specs)
+        c["camera_dropout_s"] = round(self.camera_dropout_s, 1)
+        self.camera_dropout_s = 0.0
+        if self.audio_feed is not None:
+            c.update(self.audio.flush())
+            if not self.audio_feed.available:
+                c["audio_available"] = 0     # automatic fallback to vision-only
+        if self.mm_enabled:
+            r = self.mm.minute(dict(c, minute=m), self.events_minute)
+            c["phase_mm"] = fmm.PHASES[int(np.argmax(r["probs"]))]
+            c["phase_mm_confidence"] = round(float(np.max(r["probs"])), 3)
+            c["phase_mm_entropy"] = round(r["entropy"], 3)
+            c["modality_disagreement"] = None if r["disagreement"] is None else round(r["disagreement"], 3)
+            c["modality_conflict"] = int(r["conflict"])
+            c["modalities_used"] = r["modalities"]
+            self.mm_rows.append((m, dict(c), list(self.events_minute)))
+        self.events_minute = []
 
         # F1 phase
         if self.schedule and self.schedule.majority(m * 60, (m + 1) * 60):
@@ -376,6 +485,7 @@ class SessionProcessor:
         disclosure.suppress_minute(c, self.min_group, c.get("behaviour_people") or 0.0,
                                    c.get("_excluded_people"), self.teacher_consent)
         disclosure.suppress_zones(c, data["zones"], self.min_group)
+        self.zone_hidden[m] = {z for z, r in data["zones"].items() if r.get("insufficient")}
         # The front-to-back lag compares two zones: only if both zones are published.
         if not {"front", "back"} <= disclosure.published_zones(data["zones"]):
             c["sync_lag_back_s"] = None
@@ -396,7 +506,22 @@ class SessionProcessor:
         return c
 
     # -- end of session
+    def _smooth_phases(self) -> None:
+        """Forward-backward smoothing of the multimodal phase over the whole lesson; only
+        published minutes are used and updated."""
+        rows = [(m, r, ev) for m, r, ev in self.mm_rows if m not in self.suppressed_minutes]
+        if not rows:
+            return
+        res = self.mm.session([dict(r, minute=m) for m, r, _ in rows], {m: ev for m, _, ev in rows}, smooth=True)
+        for (m, _, _), out in zip(rows, res):
+            self.con.execute("UPDATE minutes SET phase_mm=?, phase_mm_confidence=?, phase_mm_entropy=? "
+                             "WHERE session_id=? AND minute=?",
+                             (out["phase"], round(out["confidence"], 3), round(out["entropy"], 3), self.sid, m))
+        self.con.commit()
+
     def finish(self) -> Dict:
+        if self.mm_enabled:
+            self._smooth_phases()
         win = self.spatial.flush()
         if win:
             self._save_spatial(win)
@@ -421,19 +546,104 @@ class SessionProcessor:
         storage.save_rows(self.con, "change_points", self.sid, changes)
         resp = self.response.summarise()
         storage.save_rows(self.con, "response_events", self.sid, resp)
+        strat = self._strategy()
         key = self.cfg.get("baseline", {}).get("context_key")
         if key:
             per = {k: [r.get(k) for r in self.minute_rows if not r.get("insufficient")]
                    for k in ("facing_front_pct", "head_up_pct", "looking_down_pct", "movement", "hand_raises")}
             f06.update_profile(self.con, key, per, self.sid)
         self.tracker.reset()
-        return {"change_points": changes, "responses": resp}
+        return {"change_points": changes, "responses": resp, "strategy": strat}
+
+    def _strategy(self) -> Optional[Dict]:
+        """Teaching Strategy Response Analytics for this lesson (needs teacher.consent: the
+        instructor's teaching is what is analysed). Stores class/zone-level summaries only."""
+        from .research import strategy as fst
+        scfg = self.cfg.get("strategy", {})
+        if not (scfg.get("enabled", True) and self.teacher_consent):
+            return None
+        an = fst.StrategyAnalyzer(self.cfg)
+        source = "annotated" if scfg.get("annotations_csv") else "inferred"
+        if scfg.get("annotations_csv"):
+            segments = fst.read_segments(project_path(scfg["annotations_csv"]))
+        else:
+            phases = {m: ph for m, ph in self.con.execute(
+                "SELECT minute, COALESCE(phase_mm, phase) FROM minutes WHERE session_id=? AND insufficient=0",
+                (self.sid,)) if ph}
+            segments = fst.infer_segments(phases, [t for t, k in self.events_ext if k == "slide_change"])
+        events = list(self.events_ext)
+        if scfg.get("events_csv"):
+            events += fst.read_events(project_path(scfg["events_csv"]))
+        events += fst.onset_events(segments)
+        by_type: Dict[str, List[float]] = {}
+        for t, k in sorted(events):
+            by_type.setdefault(k, []).append(t)
+        hidden = self.suppressed_minutes
+        series = {}
+        for ind in ("head_up", "facing_front", "looking_down", "movement"):
+            v = [np.nan if int(t // 60) in hidden else x for t, x in zip(self.response.t, self.response.series[ind])]
+            series[("class", ind)] = fst.resample(self.response.t, v, an.h)
+        if self.audio_bins:
+            ts, vs = self.audio_series("class")
+            series[("class", "class_speech")] = fst.resample(
+                ts, [np.nan if (x is None or int(t // 60) in hidden) else x for t, x in zip(ts, vs)], an.h)
+        for z, pts in self.zone_series.items():
+            v = [np.nan if (x is None or int(t // 60) in hidden or z in self.zone_hidden.get(int(t // 60), ()))
+                 else x for t, x in pts]
+            series[(z, "head_up")] = fst.resample([t for t, _ in pts], v, an.h)
+        all_times = [t for t, _ in events]
+        resp_rows, curve_rows = [], []
+        for etype, times in by_type.items():
+            ctx = [fst.activity_at(segments, t - 1) for t in times]
+            ctx = max(set(ctx), key=ctx.count) if any(ctx) else None
+            for (zone, ind), (gt, gs) in series.items():
+                if len(gt) == 0:
+                    continue
+                r = an.analyse_event_type(gt, gs, times, segments, ctx, all_times)
+                if r is None:
+                    continue
+                scale = 1.0 if ind == "movement" else 100.0
+                resp_rows.append({"event_type": etype, "indicator": ind, "zone": zone, "source": source,
+                                  "context_activity": ctx, "n_events": r["n_events"], "n_blocks": r["n_blocks"],
+                                  "delta": r["delta"] * scale, "ci_low": r["delta_ci"][0] * scale,
+                                  "ci_high": r["delta_ci"][1] * scale, "latency_s": r["latency_s"],
+                                  "magnitude": None if r["magnitude"] is None else r["magnitude"] * scale,
+                                  "duration_s": r["duration_s"], "recovery_s": r["recovery_s"],
+                                  "matched_null": None if r["matched_null_mean"] is None else r["matched_null_mean"] * scale,
+                                  "excess": None if r["excess"] is None else r["excess"] * scale,
+                                  "matched_p": r["matched_p"], "autocorr": r["rho"],
+                                  "detected": int(r["detected"])})
+                for tau, mval, lo, hi in zip(r["taus"], r["curve"], r["curve_lo"], r["curve_hi"]):
+                    if np.isfinite(mval):
+                        curve_rows.append({"event_type": etype, "indicator": ind, "zone": zone,
+                                           "offset_s": float(tau), "mean": float(mval) * scale,
+                                           "ci_low": float(lo) * scale, "ci_high": float(hi) * scale,
+                                           "n_events": r["n_events"]})
+        cur = self.con.execute("SELECT minute, head_up_pct, looking_down_pct, facing_front_pct, movement, "
+                               "audio_class_pct FROM minutes WHERE session_id=? AND insufficient=0", (self.sid,))
+        cols = [d[0] for d in cur.description]
+        mins = [dict(zip(cols, row)) for row in cur.fetchall()]
+        acts = sorted({a for _, _, a in segments})
+        comps = []
+        for ind in ("head_up_pct", "looking_down_pct", "audio_class_pct"):
+            for i, a1 in enumerate(acts):
+                for a2 in acts[i + 1:]:
+                    c = an.between_activities(mins, segments, ind, a1, a2)
+                    if c:
+                        comps.append({"indicator": ind, "activity_a": a1, "activity_b": a2, "n_a": c["n_a"],
+                                      "n_b": c["n_b"], "diff": c["diff"], "ci_low": c["ci"][0], "ci_high": c["ci"][1]})
+        storage.save_rows(self.con, "activity_segments", self.sid,
+                          [{"start_s": a, "end_s": b, "activity": act, "source": source} for a, b, act in segments])
+        storage.save_rows(self.con, "strategy_responses", self.sid, resp_rows)
+        storage.save_rows(self.con, "response_curves", self.sid, curve_rows)
+        storage.save_rows(self.con, "activity_comparisons", self.sid, comps)
+        return {"segments": len(segments), "responses": len(resp_rows), "source": source}
 
 
 # ------------------------------------------------------------------ main loop
 
 def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool = False,
-        quiet: bool = False, sim=None) -> int:
+        quiet: bool = False, sim=None, sim_audio=None) -> int:
     """Process a source and return the new session id."""
     specs = camera_specs(cfg)
     # Network cameras must be listed explicitly (privacy.approved_camera_hosts) and be
@@ -448,7 +658,8 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
 
     pose = build_pose(cfg, project_path(cfg["model"]["models_dir"]), sim)
     if frames is None:
-        frames, source_kind = open_sources([s["input"] for s in specs], [s["time_offset_s"] for s in specs])
+        frames, source_kind = open_sources([s["input"] for s in specs], [s["time_offset_s"] for s in specs],
+                                           cfg["source"].get("reconnect_timeout_s", 120))
 
     con = storage.connect(project_path(cfg["storage"]["database"]))
     purged = storage.purge_older_than(con, cfg["privacy"].get("retention_days"))
@@ -458,15 +669,24 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
     if purged and not quiet:
         print(f"Retention policy: deleted {purged} old session(s).")
     settings = {k: cfg.get(k) for k in ("features", "zones", "context", "baseline", "spatial", "sampling",
-                                         "resolution", "changepoint", "uncertainty", "accessibility")}
+                                         "resolution", "changepoint", "uncertainty", "accessibility", "audio",
+                                         "multimodal")}
     settings["min_group_size"] = cfg["privacy"]["min_group_size"]
     settings["cameras"] = len(specs)
     settings["teacher_consent"] = bool(cfg.get("teacher", {}).get("consent", False))
     sid = storage.start_session(con, cfg["source"]["label"], source_kind or "unknown", pose.name, pose.device, settings)
 
     proc = SessionProcessor(cfg, con, sid, specs)
+    try:
+        from .audio.feed import open_audio
+        proc.audio_feed = open_audio(cfg, sim_audio=sim_audio, models_dir=project_path(cfg["model"]["models_dir"]))
+    except Exception as e:   # audio problems never stop the vision pipeline
+        proc.audio_feed = None
+        if not quiet:
+            print(f"Audio unavailable ({e}); continuing vision-only.")
     max_min = cfg["source"].get("max_minutes")
     next_t, minute, scale, tiles = 0.0, 0, 1.0, False
+    dropped_before = 0.0
     if psutil:
         psutil.cpu_percent(interval=None)
     summary = {}
@@ -477,17 +697,25 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
             if max_min and t >= max_min * 60:
                 break
             while t >= (minute + 1) * 60:
+                st = getattr(frames, "state", None)
+                if st:
+                    total = float(sum(st["dropout_s"]))
+                    proc.camera_dropout_s, dropped_before = total - dropped_before, total
                 proc.flush_minute(minute, quiet)
                 minute += 1
                 _network_audit(approved_ips, cfg)
             t0 = time.perf_counter()
             # simulator: camera i's frame is the one captured at t + offset_i (what
             # open_sources does for real files)
-            results = [pose(fr, t=t + specs[i]["time_offset_s"], cam=i, scale=scale, tiles=tiles)
+            empty = (np.zeros((0, 17, 2)), np.zeros((0, 17)))
+            results = [empty if fr is None else
+                       pose(fr, t=t + specs[i]["time_offset_s"], cam=i, scale=scale, tiles=tiles)
                        if pose.name == "synthetic" else
                        pose(fr, scale=scale, tiles=tiles) for i, fr in enumerate(frame_list)]
             latency_ms = (time.perf_counter() - t0) * 1000
-            cls = proc.process(t, results, [fr.shape[:2] for fr in frame_list], latency_ms)
+            cls = proc.process(t, results, [(720, 1280) if fr is None else fr.shape[:2] for fr in frame_list],
+                               latency_ms)
+            proc.add_audio(t)
             dt, scale, tiles = proc.next_interval(latency_ms, cls)
             next_t = t + dt
             if preview:
@@ -510,6 +738,19 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
                 pass
     if not quiet and summary:
         print(f"Change points found: {len(summary['change_points'])} | response summaries: {len(summary['responses'])}")
+    if cfg.get("strategy", {}).get("auto_report"):
+        try:
+            from .report import build_report
+            out = project_path("outputs") / "reports" / f"session_{sid}.html"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            c2 = storage.connect(project_path(cfg["storage"]["database"]))
+            out.write_text(build_report(c2, sid, cfg["privacy"]["min_group_size"]), encoding="utf-8")
+            c2.close()
+            if not quiet:
+                print(f"Post-lecture report: {out}")
+        except Exception as e:
+            if not quiet:
+                print(f"Report not written: {e}")
     return sid
 
 

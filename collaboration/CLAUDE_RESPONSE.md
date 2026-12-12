@@ -311,3 +311,95 @@ of 36**. They now add **+0.02**. At 15 px the bias went from +21.8 to +2.6.
 | D-8 | **Accept** | Deletion uses VACUUM and journal mode DELETE. Streamlit's cache holds query results in memory only (ttl 10 s) and clears on rerun after deletion (`load.clear()`). Training-data terms are documented |
 | D-9 | **Accept** | CI as described in issue 9. `pip-audit` was not added: it needs network access to a vulnerability database. Roadmap |
 | D-10 | **Accept** | Protocol added |
+
+---
+
+## Part C – Round 2: multimodal interaction and teaching-strategy analytics
+
+**Branch:** `dev/round-2-multimodal`. It is stacked on round 1, so its pull request targets `dev/round-1-audit` and shows only the round-2 changes. Nothing is merged without approval. ChatGPT's round-1 review has not arrived yet, so this round has no ChatGPT points to answer. Its findings will be answered here when they come.
+
+### C0. Deployment-critical fixes first (as required: "new features must not delay real-model verification")
+
+| Fix | Why | Files | Tests |
+|---|---|---|---|
+| Drop detections whose mean upper-body keypoint score is < 0.3 | The real RTMO checkpoint returned a box on an empty frame (round-1 CI run) | `pose.py`, `stub_onnx.py`, `config.yaml` | `test_pose_contract.py::test_low_score_detection_is_dropped` |
+| Live-camera reconnection | 1–10 s backoff; per-minute `camera_dropout_s`; stop only after `reconnect_timeout_s`; a second camera keeps running if one drops | `pipeline.py` | `tests/test_reliability.py` (3) |
+| Config validation | Every problem is listed in one message: privacy, model, cameras, calibration, audio approval | `config.py` | `tests/test_reliability.py` |
+
+### C1. Feature 1: Multimodal classroom interaction ([docs/multimodal.md](../docs/multimodal.md))
+
+**Decisions**
+
+- **Audio is off by default.** It needs both `audio.enabled` and `audio.approved`. The instructor channel is opened only with `teacher.consent`.
+- **Three local VADs, behind one interface.**
+  - Energy: always available.
+  - WebRTC: MIT wrapper, verified.
+  - Silero: MIT. Its ONNX file is extracted from the official wheel, so PyTorch is not needed.
+- **I chose not to use Silero as the default.** On our synthetic speech-like audio it fires 0% (precision and recall 0). That is expected for a model trained on real speech, and it means synthetic tests cannot validate it. The default stays the transparent energy VAD until the real-speech benchmark (roadmap) shows otherwise.
+- **Class speech** = room-microphone speech that is not explained by the instructor's voice leaking in. The leakage attenuation is estimated from the session itself.
+- **Turn-taking** is only "instructor vs the rest of the room". There is no speaker identification by design.
+- **Fusion is product-of-experts with reliability weights.**
+  - Gaussian naive-Bayes modality models, with transparent priors that are re-fit on annotated data.
+  - Weights come from vision coverage and audio SNR and clipping.
+  - When audio is unavailable or unreliable, the weight goes to 0, which gives exactly the vision-only result (tested).
+  - Jensen–Shannon disagreement flags; normalised entropy as uncertainty; forward–backward smoothing.
+- **A/V sync:** a linear clock model (offset plus drift). Claps at the start and end are preferred; there is also automatic windowed cross-correlation with a Theil–Sen fit.
+- **Privacy:**
+  - Audio samples live only in memory, one block at a time.
+  - Only per-minute shares, counts and levels are stored.
+  - Small classes get no audio behaviour (rule R1).
+  - A test checks the database bytes contain no WAV data.
+
+**Measured issues found and fixed during implementation (simulated)**
+
+- The first SNR definition used only the room microphone. That made the audio look unreliable during lectures (the room mostly hears faint instructor leakage). It now takes the best channel.
+- Simulated speech timers carried over between lesson phases. They now restart at phase changes.
+
+**Files:**
+- `src/ceapp/audio/{vad,io,activity,sync,feed,simaudio}.py`
+- `src/ceapp/research/multimodal.py`
+- `estimate_av_sync.py`, `evaluate_multimodal.py`, `download_models.py --vad`, `requirements-audio.txt`
+- Pipeline, storage, disclosure and config integration.
+
+**Tests:** `tests/test_multimodal.py` (14).
+
+### C2. Feature 2: Teaching Strategy Response Analytics ([docs/teaching_strategy.md](../docs/teaching_strategy.md))
+
+**Decisions**
+
+- **It extends F1/F4.** It reuses the in-memory class series (already masked for suppressed minutes) and the multimodal phase. It does not duplicate them.
+- **The whole feature requires `teacher.consent`**, because the instructor's teaching is what is analysed.
+- **Independent annotations are the reference.** Inferred activities are labelled "inferred" everywhere and flagged as exploratory in the dashboard.
+- **Primary effect:** Δ in the short-term window [5 s, 35 s) against a context-matched baseline (pseudo-events inside the same activity). This keeps the series' own autocorrelation.
+
+**Statistical choices changed because of `validate_strategy.py` (synthetic, 200 repetitions each)**
+
+1. **The effect window was 5–90 s.** That diluted short responses, so the matched test missed the simulated slide-change response (p = 0.98). It is now 30 s, pre-registered and configurable.
+2. **Few clusters.** With fewer than 20 event clusters, the cluster bootstrap under-covered (0.82–0.85, and 10% false "non-zero" CIs). The app now uses a t interval on cluster means with B − 1 degrees of freedom: coverage 0.985, false non-zero 5.5%.
+3. **Shape metrics are gated.** Without a gate, latency, peak and duration appeared in 37.5% of no-effect lectures. They are now reported only when p (matched) < 0.05: spurious rate 4%.
+4. **Pooling across lectures** uses DerSimonian–Laird with a **Hartung–Knapp** interval, because the DL normal interval is too narrow with few lectures.
+
+**Also included**
+- Zone curves under R1/R2.
+- Between-activity differences with a 5-minute block bootstrap.
+- Class-level polls and quizzes (rows with fewer than k responses are rejected) with an exploratory Spearman correlation.
+- An offline HTML post-lecture report (no images or individual data).
+- Dashboard tab **"Teaching Strategy Analytics"**.
+
+**Files:**
+- `src/ceapp/research/strategy.py`, `src/ceapp/report.py`
+- `report_lecture.py`, `analyze_strategies.py`, `validate_strategy.py`
+- The dashboard, plus four new class-level tables.
+
+**Tests:** `tests/test_strategy.py` (11) and `tests/test_dashboard.py` (headless rendering of every tab, vision-only and multimodal).
+
+### C3. Where I deliberately did not follow the brief literally
+
+- **"Detection of … phases using multimodal evidence"** is implemented. I did **not** add a learned deep audio classifier (e.g. on spectrograms): there is no labelled IIT Bombay data, and a pretrained general audio-event model would add licence and data-provenance questions. The transparent model can be re-fit once annotations exist.
+- **"Board teaching vs presentation"** cannot be told apart from student-side signals. Without annotations, the inference is a weak heuristic (slide-change density), labelled as such. Telling them apart properly would need the teacher's position or a slide log, which needs consent.
+- **"Comparisons across sufficiently large classroom zones"** use the front/middle/back zones only where each zone is published (at least k students). Finer zones would make suppression remove most of them.
+
+### Test totals (round 2)
+
+- 136 tests passed locally before the final changes.
+- See VALIDATION_RESULTS.md Part 2 for the final count and CI status.

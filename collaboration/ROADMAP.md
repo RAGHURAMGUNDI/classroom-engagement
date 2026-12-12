@@ -33,12 +33,42 @@ without the team's approval.
 | 11 | Deployment reliability | Config: camera allowlist, consent, offsets. Offline check script | Camera reconnection with backoff. Config schema validation with clear errors. Watchdog. Reproducible lock file (hashes) |
 | 12 | Research documentation | Licences audit, privacy rules, validation protocol, indicators generated from code | Architecture diagram, mathematical definitions for every indicator, EduSense comparison, literature list with verified references, limitations |
 
+## Round 2 (branch `dev/round-2-multimodal`, stacked on round 1)
+
+Two flagship modules were added: **multimodal classroom interaction** (optional audio) and **Teaching Strategy
+Response Analytics**. Deployment-critical fixes went first:
+- drop the spurious RTMO box (a finding from the real-checkpoint run);
+- camera reconnection;
+- config validation.
+
+Status per priority after round 2:
+- **#2 Multimodal / multi-camera:** A/V offset and drift added.
+- **#3 Context-aware:** multimodal fusion with vision-only fallback.
+- **#5 Teacher–student response:** now the teaching-strategy engine.
+- **#7 Scientific validation:** statistical checks of the response metrics.
+- **#10 Dashboard:** two new tabs.
+- **#11 Reliability:** reconnection and validation.
+- **#12 Documentation:** architecture diagram, definitions, verified references.
+
+Open items added in round 2:
+- VAD benchmark on a licensed real-speech corpus plus recorded classroom noise. Silero cannot be validated with
+  synthetic audio.
+- Instructor-channel speech share as a measure of "lecture" needs a lapel microphone. Room-microphone-only
+  setups confuse instructor and class speech (simulated failure case).
+- The `transition` phase is rarely recognised (2 of 9 simulated minutes). Few training minutes; decide whether
+  to merge it with "other" in the annotation scheme.
+- Instructor-marked events added nothing in simulation because the simulator only marks slide changes; the
+  real pilot should log question / group-task events.
+- Phase-stratified null for F4, and a stratified matched baseline across lectures.
+- Dashboard strip charts: label overflow on very short segments; run an accessibility check with a screen reader.
+- Live-stream A/V sync (buffering) for live microphones and cameras; the current sync applies a fixed mapping.
+
 ## Open items carried from round 1
 
 - Confirm the "Body7" dataset list and every dataset's terms from primary sources (docs/licences.md).
 - Run `verify_pose_backend.py --all` on the team's own M-series Mac (CI runner numbers come from a VM), and
   compare the checksums with VALIDATION_RESULTS.md §7.
-- RTMO returns a box on an empty frame: check that the app drops it (score/confidence filter) and add a test.
+- ~~RTMO returns a box on an empty frame~~: fixed in round 2 (filter + test) and confirmed with the real checkpoint in CI.
 - The keypoint stage costs about 13–65 ms per person on the CI VM, and batching barely helps. Plan for the
   C-MInDS GPU (CUDA/TensorRT provider) for halls with more than about 40 students; try RTMO for crowded halls.
 - The CoreML provider fails on the YOLOX detectors: report it upstream, or try a static-shape detector export.

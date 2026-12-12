@@ -37,7 +37,7 @@ jobs:
       - name: Install (pinned)
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt onnx==1.23.2
+          pip install -r requirements.txt onnx==1.23.2 webrtcvad-wheels==2.0.14.post1
       - name: Platform
         run: python -c "import platform, onnxruntime as o; print(platform.platform(), platform.machine(), o.get_available_providers())"
       - name: Syntax
@@ -84,12 +84,16 @@ jobs:
           python validate_uncertainty.py --reps 300
           python validate_multicamera.py --minutes 1 --seeds 1
           python validate_research_features.py
+          python evaluate_multimodal.py --quick
+          python validate_strategy.py --reps 40
       - uses: actions/upload-artifact@v4
         with:
           name: simulated-validation
           path: |
             outputs/*.csv
+            outputs/*.json
             docs/validation_report.md
+            docs/multimodal_results.md
 
   real-models-apple-silicon:
     if: github.event_name == 'workflow_dispatch' && inputs.real_models

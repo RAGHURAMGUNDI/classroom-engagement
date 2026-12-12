@@ -20,12 +20,14 @@ from ceapp.config import load_config, project_path  # noqa: E402
 from ceapp.indicators import INDICATORS, QUALITY  # noqa: E402
 
 SERIES = "#257de0"
+SERIES_PALETTE = ["#257de0", "#f47230", "#00b894"]   # validated categorical order (first three: all-pairs safe)
 ZONE_COLORS = {"front": "#257de0", "middle": "#f47230", "back": "#00b894"}  # validated categorical order
 
 st.set_page_config(page_title="Classroom behaviour indicators", layout="wide")
 
 cfg = load_config()
-db_path = project_path(cfg["storage"]["database"])
+import os  # noqa: E402
+db_path = Path(os.environ["CEAPP_DB"]) if os.environ.get("CEAPP_DB") else project_path(cfg["storage"]["database"])
 min_group = cfg["privacy"]["min_group_size"]
 
 
@@ -68,7 +70,8 @@ if sessions.empty:
 
 sessions["started"] = pd.to_datetime(sessions["started_at"], unit="s").dt.strftime("%d %b %Y %H:%M")
 names = {r.id: f"#{r.id} · {r.label} · {r.started}" for r in sessions.itertuples()}
-sid = st.sidebar.selectbox("Session", list(names), format_func=names.get)
+sid = st.sidebar.selectbox("Session", list(names), format_func=names.get,
+                           index=min(int(os.environ.get("CEAPP_SESSION_INDEX", 0)), len(names) - 1))
 sess = sessions.set_index("id").loc[sid]
 st.sidebar.markdown(f"**Model:** {sess['model']} on {sess['device']}  \n**Source:** {sess['source_kind']}  \n"
                     f"**Smallest group shown:** {min_group} people")
@@ -82,10 +85,10 @@ if m.empty:
     st.stop()
 
 ok = m[m.insufficient == 0]
-(tab_over, tab_phase, tab_sync, tab_space, tab_change, tab_zone, tab_quality, tab_about,
- tab_export) = st.tabs(["Timeline", "Phases & actions", "Synchrony & teacher response", "Spatial participation",
-                        "Change points", "Room zones", "Data quality & system", "What the numbers mean",
-                        "Export / delete"])
+(tab_over, tab_mm, tab_strategy, tab_phase, tab_sync, tab_space, tab_change, tab_zone, tab_quality, tab_about,
+ tab_export) = st.tabs(["Timeline", "Multimodal timeline", "Teaching Strategy Analytics", "Phases & actions",
+                        "Synchrony & teacher response", "Spatial participation", "Change points", "Room zones",
+                        "Data quality & system", "What the numbers mean", "Export / delete"])
 PHASE_COLORS = {"lecture": "#257de0", "individual_work": "#f47230", "discussion": "#00b894", "qa": "#f2a600",
                 "transition": "#9c9c9c"}
 
@@ -147,6 +150,212 @@ with tab_over:
         .properties(height=140, title=alt.TitleParams("Coverage: people visible each minute", anchor="start",
                                                        fontSize=14)),
         width="stretch", height=180)
+
+ACT_LABEL = {"board_teaching": "Board teaching", "presentation": "Presentation (slides)",
+             "questioning": "Questioning", "group_discussion": "Group discussion",
+             "independent_problem_solving": "Independent problem solving", "transition": "Transition"}
+ACT_PHASE = {"board_teaching": "lecture", "presentation": "lecture", "questioning": "qa",
+             "group_discussion": "discussion", "independent_problem_solving": "individual_work",
+             "transition": "transition"}
+PHASE_LABEL = {"lecture": "Lecture", "individual_work": "Individual work", "discussion": "Discussion", "qa": "Q&A",
+               "transition": "Transition"}
+
+
+def phase_strip(df_bands, label_col, color_col, title):
+    """Teaching phase/activity strip: colour AND a text label inside each band (not colour alone)."""
+    st.markdown(f"**{title}**")
+    d = pd.DataFrame({"x0": df_bands["start"].astype(float), "x1": df_bands["end"].astype(float),
+                      "xm": df_bands["mid"].astype(float), "lab": df_bands[label_col].astype(object),
+                      "cat": df_bands[color_col].astype(object), "src": df_bands["source"].astype(object),
+                      "row": "Activity"})
+    short = {"Presentation (slides)": "Slides", "Board teaching": "Board", "Questioning": "Questions",
+             "Group discussion": "Groups", "Independent problem solving": "Solving", "Transition": "Trans.",
+             "Lecture": "Lecture", "Individual work": "Individual", "Discussion": "Discussion", "Q&A": "Q&A"}
+    d["short"] = d.lab.map(lambda v: short.get(v, v))
+    d["wide"] = (d.x1 - d.x0) >= 3
+    base = alt.Chart(d).encode(y=alt.Y("row:N", axis=None, title=None,
+                                       scale=alt.Scale(paddingInner=0, paddingOuter=0)))
+    bars = base.mark_rect(stroke="white", strokeWidth=2, cornerRadius=3).encode(
+        x=alt.X("x0:Q", title="Minute of session"), x2="x1:Q",
+        color=alt.Color("cat:N", legend=None,
+                        scale=alt.Scale(domain=list(PHASE_COLORS), range=list(PHASE_COLORS.values()))),
+        tooltip=[alt.Tooltip("lab:N", title="Activity"), alt.Tooltip("x0:Q", title="From minute", format=".1f"),
+                 alt.Tooltip("x1:Q", title="To minute", format=".1f"), alt.Tooltip("src:N", title="Source")])
+    text = base.mark_text(color="#191919", fontSize=11).encode(
+        x=alt.X("xm:Q"), text=alt.Text("short:N"), opacity=alt.condition("datum.wide", alt.value(1), alt.value(0)))
+    return alt.layer(bars, text)
+
+
+with tab_mm:
+    st.subheader("Multimodal timeline")
+    st.caption("Teaching phase (fused from vision, audio when approved, and instructor-marked events), class-level "
+               "acoustic activity and observable classroom behaviour, per minute. Speech activity is not engagement; "
+               "posture is not attention.")
+    has_audio = "audio_available" in m and (m["audio_available"] == 1).any()
+    if not has_audio:
+        st.info("Audio is off for this session (default until institutional approval). The phase below is "
+                "vision-only plus any instructor-marked events.")
+    if "phase_mm" in m and m["phase_mm"].notna().any():
+        mb = m[m.phase_mm.notna()].copy()
+        mb["start"], mb["end"] = mb.minute, mb.minute + 1
+        mb["mid"] = mb.minute + 0.5
+        mb["label"] = mb.phase_mm.map(PHASE_LABEL)
+        mb["source"] = "inferred (" + mb.modalities_used.fillna("-") + ")"
+        # merge runs for readable labels
+        runs = []
+        for r in mb.itertuples():
+            if runs and runs[-1]["phase"] == r.phase_mm and runs[-1]["end"] == r.minute:
+                runs[-1]["end"] = r.minute + 1
+            else:
+                runs.append({"phase": r.phase_mm, "start": r.minute, "end": r.minute + 1, "source": r.source})
+        rb = pd.DataFrame(runs)
+        rb["mid"] = (rb.start + rb.end) / 2
+        rb["label"] = rb.phase.map(PHASE_LABEL)
+        st.altair_chart(phase_strip(rb, "label", "phase", "Teaching phase (inferred)"), width="stretch", height=90)
+    long = []
+    for col, name in (("head_up_pct", "Head raised % (vision)"), ("audio_class_pct", "Class speech % (audio)"),
+                      ("audio_instructor_pct", "Instructor speech % (audio)")):
+        if col in m and m[col].notna().any():
+            long.append(m[["minute", col]].rename(columns={col: "value"}).assign(series=name))
+    if long:
+        ld = pd.concat(long)
+        names_ = list(dict.fromkeys(ld.series))
+        st.altair_chart(alt.Chart(ld).mark_line(strokeWidth=2).encode(
+            x=alt.X("minute:Q", title="Minute of session"),
+            y=alt.Y("value:Q", title="% of minute / of measured students", scale=alt.Scale(domain=[0, 100])),
+            color=alt.Color("series:N", title=None, scale=alt.Scale(domain=names_, range=SERIES_PALETTE[:len(names_)]),
+                            legend=alt.Legend(orient="top")),
+            tooltip=[alt.Tooltip("minute:Q", title="Minute"), alt.Tooltip("series:N", title="Series"),
+                     alt.Tooltip("value:Q", title="Value", format=".0f")]), width="stretch", height=260)
+    if has_audio:
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Speech share of lesson", f"{m.audio_speech_pct.mean():.0f}%")
+        c2.metric("Turn changes / minute", f"{m.audio_turns.mean():.1f}" if m.audio_turns.notna().any() else "-")
+        c3.metric("Overlapping speech", f"{m.audio_overlap_pct.mean():.1f}%" if m.audio_overlap_pct.notna().any() else "-")
+        c4.metric("Audio signal quality (SNR)", f"{m.audio_snr_db.median():.0f} dB" if m.audio_snr_db.notna().any() else "-")
+    if "modality_disagreement" in m and m.modality_disagreement.notna().any():
+        st.markdown("**Vision–audio agreement.** Jensen–Shannon divergence between the two modalities' phase "
+                    "probabilities (0 = agree, 1 = completely different). Flagged minutes are where both sensors "
+                    "were reliable but disagreed: check them against observer notes.")
+        st.altair_chart(alt.Chart(m).mark_bar(color=SERIES).encode(
+            x=alt.X("minute:O", title="Minute", axis=alt.Axis(labelOverlap=True)),
+            y=alt.Y("modality_disagreement:Q", title="Disagreement (bits)", scale=alt.Scale(domain=[0, 1])),
+            tooltip=["minute", alt.Tooltip("modality_disagreement:Q", format=".2f"), "modalities_used",
+                     alt.Tooltip("phase_mm_confidence:Q", title="Confidence", format=".2f")]),
+            width="stretch", height=170)
+    with st.expander("Table view"):
+        cols = [c for c in ("minute", "phase_mm", "phase_mm_confidence", "modalities_used", "modality_disagreement",
+                            "audio_speech_pct", "audio_instructor_pct", "audio_class_pct", "audio_overlap_pct",
+                            "audio_turns", "audio_snr_db", "head_up_pct") if c in m]
+        st.dataframe(m[cols], hide_index=True, width="stretch")
+
+with tab_strategy:
+    st.subheader("Teaching Strategy Analytics")
+    st.caption("How observable class-level behaviour changes around teaching activities and events. These are "
+               "associations in time, not causes, and they do not measure attention, engagement or learning. Use "
+               "independent observer annotations as the reference wherever possible.")
+    segs = load_table(str(db_path), "activity_segments", sid)
+    resp_s = load_table(str(db_path), "strategy_responses", sid)
+    curves = load_table(str(db_path), "response_curves", sid)
+    comps = load_table(str(db_path), "activity_comparisons", sid)
+    if segs.empty and resp_s.empty:
+        st.info("No teaching-strategy results for this session. They need `teacher.consent: true` (the "
+                "instructor's teaching is what is analysed) and, ideally, `strategy.annotations_csv` with "
+                "independent observer annotations. Try `python process_video.py --demo-multimodal`.")
+    else:
+        if not segs.empty:
+            sb = segs.assign(start=segs.start_s / 60, end=segs.end_s / 60)
+            sb["mid"] = (sb.start + sb.end) / 2
+            sb["label"] = sb.activity.map(ACT_LABEL)
+            sb["phase"] = sb.activity.map(ACT_PHASE)
+            st.altair_chart(phase_strip(sb, "label", "phase",
+                                        f"Teaching activities ({segs.source.iloc[0]})"), width="stretch", height=90)
+            if (segs.source == "inferred").any():
+                st.warning("Activities were INFERRED from the same class signals they are compared with. Treat "
+                           "the results as exploratory; add independent annotations for conclusions.")
+        if not resp_s.empty:
+            st.markdown("#### Event-aligned responses")
+            ev_types = sorted(resp_s.event_type.unique())
+            c1, c2, c3 = st.columns(3)
+            et = c1.selectbox("Event", ev_types)
+            inds = sorted(resp_s[resp_s.event_type == et].indicator.unique())
+            ind = c2.selectbox("Indicator", inds, index=inds.index("head_up") if "head_up" in inds else 0)
+            zones_ = sorted(resp_s[(resp_s.event_type == et) & (resp_s.indicator == ind)].zone.unique())
+            zsel = c3.multiselect("Groups", zones_, default=["class"] if "class" in zones_ else zones_[:1])
+            cv = curves[(curves.event_type == et) & (curves.indicator == ind) & (curves.zone.isin(zsel))]
+            if not cv.empty:
+                unit = "shoulder-widths/s" if ind == "movement" else "percentage points"
+                zdom = list(dict.fromkeys(zsel))
+                band = alt.Chart(cv).mark_area(opacity=0.15).encode(
+                    x=alt.X("offset_s:Q", title="Seconds from event"),
+                    y=alt.Y("ci_low:Q", title=f"Change from the 30 s before ({unit})"), y2="ci_high:Q",
+                    color=alt.Color("zone:N", scale=alt.Scale(domain=zdom, range=SERIES_PALETTE[:len(zdom)]), legend=None))
+                ln = alt.Chart(cv).mark_line(strokeWidth=2).encode(
+                    x="offset_s:Q", y="mean:Q",
+                    color=alt.Color("zone:N", title="Group", scale=alt.Scale(domain=zdom, range=SERIES_PALETTE[:len(zdom)]),
+                                    legend=alt.Legend(orient="top")),
+                    tooltip=[alt.Tooltip("offset_s:Q", title="Seconds"), alt.Tooltip("zone:N", title="Group"),
+                             alt.Tooltip("mean:Q", title="Mean change", format="+.1f"),
+                             alt.Tooltip("ci_low:Q", title="95% low", format="+.1f"),
+                             alt.Tooltip("ci_high:Q", title="95% high", format="+.1f"),
+                             alt.Tooltip("n_events:Q", title="Events")])
+                rule = alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(strokeDash=[4, 3], color="#191919").encode(x="x:Q")
+                zero = alt.Chart(pd.DataFrame({"y": [0]})).mark_rule(color="#9c9c9c").encode(y="y:Q")
+                st.altair_chart(alt.layer(band, ln, rule, zero), width="stretch", height=280)
+            sel = resp_s[(resp_s.event_type == et) & (resp_s.indicator == ind)]
+            show = sel[["zone", "n_events", "delta", "ci_low", "ci_high", "latency_s", "magnitude", "duration_s",
+                        "recovery_s", "excess", "matched_p", "source"]].rename(columns={
+                "zone": "Group", "n_events": "Events", "delta": "Change", "ci_low": "95% low", "ci_high": "95% high",
+                "latency_s": "Latency (s)", "magnitude": "Peak", "duration_s": "Duration (s)",
+                "recovery_s": "Recovery (s)", "excess": "vs matched baseline", "matched_p": "p (matched)",
+                "source": "Activities from"})
+            st.dataframe(show.round(2), hide_index=True, width="stretch")
+            if (sel.n_events < 8).any():
+                st.caption("Fewer than 8 events: descriptive only. Pool lectures with `analyze_strategies.py`.")
+            with st.expander("How these are calculated"):
+                st.markdown("- **Change**: mean in [5 s, 35 s) after each event minus the 30 s before, averaged over "
+                            "events; 95% interval treats overlapping events as one cluster.\n"
+                            "- **Latency / peak / duration / recovery**: from the mean curve, against a noise band of "
+                            "±2 SD (autocorrelation-adjusted); shown only when the change differs from the matched "
+                            "baseline (p < 0.05), otherwise empty = no detectable response.\n"
+                            "- **vs matched baseline**: the same calculation at random times inside the same teaching "
+                            "activity without the event; p = how often such pseudo-events give a change this large.\n"
+                            "- Groups (front/middle/back) are shown only where each zone had enough measured students.")
+        if not comps.empty:
+            st.markdown("#### Between teaching activities")
+            ci_ = comps.copy()
+            ci_["pair"] = ci_.activity_a.map(ACT_LABEL) + " − " + ci_.activity_b.map(ACT_LABEL)
+            indc = st.selectbox("Indicator ", sorted(ci_.indicator.unique()))
+            cc = ci_[ci_.indicator == indc]
+            st.altair_chart(alt.layer(
+                alt.Chart(cc).mark_rule(color=SERIES, strokeWidth=2).encode(
+                    y=alt.Y("pair:N", title=None, sort=None, axis=alt.Axis(labelLimit=420)),
+                    x=alt.X("ci_low:Q", title="Difference (A − B), 95% interval"),
+                    x2="ci_high:Q"),
+                alt.Chart(cc).mark_point(color=SERIES, filled=True, size=70).encode(
+                    y=alt.Y("pair:N", sort=None), x="diff:Q",
+                    tooltip=[alt.Tooltip("pair:N", title="A − B"), alt.Tooltip("diff:Q", format="+.1f"),
+                             alt.Tooltip("ci_low:Q", format="+.1f"), alt.Tooltip("ci_high:Q", format="+.1f"),
+                             alt.Tooltip("n_a:Q", title="Minutes A"), alt.Tooltip("n_b:Q", title="Minutes B")]),
+                alt.Chart(pd.DataFrame({"x": [0]})).mark_rule(color="#9c9c9c").encode(x="x:Q")
+            ), width="stretch", height=max(140, 34 * len(cc)))
+        st.markdown("#### Across lectures")
+        st.caption("Single lectures are noisy. `python analyze_strategies.py --polls polls.csv` pools lectures "
+                   "(random effects, heterogeneity I²) and relates class-level poll/quiz results to lecture "
+                   "indicators (exploratory correlation).")
+        lp = ROOT / "outputs" / "strategy_longitudinal.json"
+        if lp.exists():
+            import json as _json
+            lg = _json.loads(lp.read_text())
+            pdf = pd.DataFrame(lg.get("pooled", []))
+            if not pdf.empty:
+                st.dataframe(pdf, hide_index=True, width="stretch")
+        rep = ROOT / "outputs" / "reports" / f"session_{sid}.html"
+        if rep.exists():
+            st.download_button("Download post-lecture report (HTML)", rep.read_bytes(), file_name=rep.name,
+                               mime="text/html")
+        else:
+            st.caption(f"Post-lecture report: `python report_lecture.py --session {sid}`")
 
 with tab_phase:
     st.markdown("**Lecture phase per minute** (F1). Taken from the instructor's schedule if given, otherwise "
