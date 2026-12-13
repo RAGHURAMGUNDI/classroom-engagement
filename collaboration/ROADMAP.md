@@ -85,3 +85,8 @@ Open items added in round 2:
 - Done: R1-01 indicator-level suppression, R1-02 gap-aware change points, R1-03 CI fails on a broken demo, R1-04 per-session consent audit, R1-05 fail-closed preflight + 1 s monitor, R1-07 one estimand per metric, R1-08 guaranteed guard cleanup.
 - Deferred, R1-06: real-world quality on permitted public clips (empty scenes, back-row recall, crowded occlusion, action P/R, end-to-end FPS) and benchmarks on the project Mac and C-MInDS. Needs: licence-checked clip set, C-MInDS access.
 - Blocked on approvals: any real classroom recording (ethics), audio (separate approval), instructor consent.
+
+## Round 4 (branch `dev/round-4-multicam-test`) – supervisor request: how to test multi-camera fusion
+- Prof. Ramkumar asked how multi-camera fusion (occlusion, coverage in large rooms) can be tested.
+- Added: staged test plan (`docs/multicamera_test_plan.md`), `staged_multicam_test.py` (simulate / run / score; compares each camera alone with the fused result against a hand-written seat sheet), `calibrate_camera.py` (floor calibration with leave-one-out error), proposed pre-registered success criteria.
+- Simulated dry run only. Next: staged test with consenting volunteers in an empty classroom (2+ cameras), then a live pilot after ethics approval.

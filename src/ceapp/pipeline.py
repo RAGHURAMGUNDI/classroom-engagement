@@ -286,9 +286,11 @@ class SessionProcessor:
         return sorted((float(a), str(b)) for a, b in ev)
 
     # -- per frame
-    def build_people(self, results, hws):
+    def build_people(self, results, hws, return_views: bool = False):
         """Per-camera features -> occlusion -> room coordinates -> teacher removed -> fused.
-        Returns (students, teacher). Used by process() and by validate_multicamera.py."""
+        Returns (students, teacher), plus the per-camera views if return_views (used by the
+        staged multi-camera test to compare each camera alone with the fused result).
+        Used by process(), validate_multicamera.py and staged_multicam_test.py."""
         cfg = self.cfg
         views: List[List[PersonFeatures]] = []
         for cam, ((kps, scores), hw) in enumerate(zip(results, hws)):
@@ -307,7 +309,12 @@ class SessionProcessor:
         if teacher is not None:
             views = [[p for p in v if p is not teacher] for v in views]
         multi = len(views) > 1 and all(s["h"] is not None for s in self.specs[:len(views)])
+        if return_views:   # copies, because fuse() sets n_views on the views it keeps
+            import copy
+            alone = [[copy.copy(p) for p in v] for v in views]
         people = f02.fuse(views, cfg.get("room", {}).get("fusion_radius_m", 0.45)) if multi else [p for v in views for p in v]
+        if return_views:
+            return people, teacher, alone
         return people, teacher
 
     def process(self, t: float, results: List[Tuple[np.ndarray, np.ndarray]], hws: List[Tuple[int, int]],
