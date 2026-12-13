@@ -74,7 +74,7 @@ def app_run(ip, names, preset, seconds, process_fps, src_fps, label, workdir, du
            "privacy": {"approved_camera_hosts": [ip], "retention_days": None},
            "model": {"backend": "rtmlib", "preset": preset, "device": "cpu"},
            "source": {"label": label, "process_fps": process_fps, "max_minutes": seconds / 60, "reconnect_timeout_s": 60},
-           "storage": {"database": str(db)}}
+           "storage": {"database": str(db)}, "fusion": {"max_cameras": 8}}
     cp, op = Path(workdir) / f"{label}.json", Path(workdir) / f"{label}_out.json"
     cp.write_text(json.dumps(cfg))
     p = subprocess.Popen([sys.executable, str(ROOT / "benchmarks" / "rtsp_app_run.py"), "--config", str(cp),

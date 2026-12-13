@@ -109,7 +109,7 @@ CHI2_2DOF_99 = 9.21
 
 
 def fuse(views: List[List[PersonFeatures]], radius_m: float, main_cam: int = 0,
-         max_main_occlusion: float = 0.5, gate: float = CHI2_2DOF_99) -> List[PersonFeatures]:
+         max_main_occlusion: float = 0.5, gate: float = CHI2_2DOF_99, return_groups: bool = False):
     """Merge people seen by several cameras. Each list = one camera's people (with .room set).
 
     Matching (review issue 4): cross-camera pairs are scored by the Mahalanobis distance
@@ -163,12 +163,15 @@ def fuse(views: List[List[PersonFeatures]], radius_m: float, main_cam: int = 0,
     members: Dict[int, List[PersonFeatures]] = {}
     for i, p in enumerate(with_room):
         members.setdefault(root(i), []).append(p)
-    out = []
+    out, groups = [], []
     for ms in members.values():
         ms.sort(key=lambda p: (0 if p.cam == main_cam and p.occlusion <= max_main_occlusion else 1, -p.quality))
         best = ms[0]
         best.n_views = len(ms)
         out.append(best)
+        groups.append(ms)
+    if return_groups:
+        return out + without, groups + [[p] for p in without]
     return out + without
 
 
@@ -237,3 +240,34 @@ def estimate_time_offset(sig_ref: np.ndarray, sig_other: np.ndarray, dt: float, 
     rest = [v for k, v in scores.items() if abs(k - best) > 1]
     ratio = (max(rest) / scores[best]) if rest and scores[best] > 0 else None
     return best * dt, scores[best], ratio
+
+
+# ------------------------------------------------------------ adaptive fusion (round 6)
+
+def adaptive_fuse(views: List[List[PersonFeatures]], cam_weights: Sequence[float], min_scores: Sequence[float],
+                  min_support: float, radius_m: float = 0.45, main_cam: int = 0) -> List[PersonFeatures]:
+    """Fusion for 2-3 existing CCTV cameras with camera-specific confidence weighting.
+
+    1. Each camera has its own minimum detection score (a camera that sees the room badly
+       needs more evidence before a detection counts).
+    2. Views are matched exactly as in fuse() (Mahalanobis gate from each camera's own
+       position uncertainty, one view per camera per person).
+    3. A person confirmed by two or more cameras is always kept. A person seen by ONE camera
+       is kept only if that camera's weight x detection score reaches min_support. This
+       suppresses single-view false positives from a weak camera while keeping people only
+       one camera can see (occlusion / coverage).
+    The weights, thresholds and min_support are fitted on development data only
+    (benchmarks/deploy_eval.py) and stored per camera in config.yaml.
+    """
+    kept = [[p for p in v if p.quality >= (min_scores[c] if c < len(min_scores) else 0.0)] for c, v in enumerate(views)]
+    fused, groups = fuse(kept, radius_m, main_cam=main_cam, return_groups=True)
+    out = []
+    for best, ms in zip(fused, groups):
+        if len({m.cam for m in ms}) >= 2:
+            out.append(best)
+            continue
+        m = ms[0]
+        w = cam_weights[m.cam] if m.cam < len(cam_weights) else 1.0
+        if w * m.quality >= min_support:
+            out.append(best)
+    return out

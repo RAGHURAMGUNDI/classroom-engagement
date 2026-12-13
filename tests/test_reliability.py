@@ -119,7 +119,7 @@ def test_many_mixed_resolution_cameras_with_outage_and_slow_sampling():
 
     for dt in (0.5, 3.0):
         cfg = load_config(overrides={"cameras": [{"input": f"x{i}", "role": "front" if i == 0 else "aux"} for i in range(6)],
-                                     "privacy": {"retention_days": None}})
+                                     "privacy": {"retention_days": None}, "fusion": {"max_cameras": 6}})
         con = storage.connect(Path(":memory:"))
         sid = storage.start_session(con, "t", "file", "m", "cpu", {})
         proc = SessionProcessor(cfg, con, sid, camera_specs(cfg))
@@ -136,3 +136,27 @@ def test_many_mixed_resolution_cameras_with_outage_and_slow_sampling():
             t += dt
             if t % 60 == 0:
                 proc.flush_minute(int(t // 60) - 1)
+
+
+
+def test_more_than_three_cameras_is_refused_by_default():
+    from ceapp.config import ConfigError, load_config
+    with pytest.raises(ConfigError, match="at most 3"):
+        load_config(overrides={"cameras": [{"input": f"x{i}"} for i in range(4)]})
+    load_config(overrides={"cameras": [{"input": f"x{i}"} for i in range(3)]})
+
+
+def test_adaptive_fusion_keeps_confirmed_and_strong_single_views():
+    from ceapp.research.fusion import adaptive_fuse
+
+    class V:
+        def __init__(self, xy, cam, q):
+            self.room, self.room_cov, self.cam, self.quality, self.occlusion, self.n_views = (
+                np.array(xy, float), np.eye(2) * 0.01, cam, q, 0.0, 1)
+    a = [V((0, 0), 0, 0.9), V((5, 5), 0, 0.35)]           # second: weak, cam 0 only
+    b = [V((0.05, 0), 1, 0.8), V((9, 9), 1, 0.9)]          # (9,9): strong, cam 1 only
+    out = adaptive_fuse([a, b], cam_weights=[1.0, 1.0], min_scores=[0.0, 0.0], min_support=0.5)
+    pos = sorted(tuple(np.round(p.room, 1)) for p in out)
+    assert pos == [(0.0, 0.0), (9.0, 9.0)]                 # weak single view suppressed
+    out = adaptive_fuse([a, b], cam_weights=[1.0, 0.3], min_scores=[0.0, 0.0], min_support=0.5)
+    assert len(out) == 1                                   # camera 1 down-weighted

@@ -112,6 +112,15 @@ cameras: []
 #    role: aux
 #    room_points: {image: [...], room: [...]}
 
+# Round 6 deployment: 1 camera works on its own, 2 cameras is the recommended set-up,
+# 3 is the maximum (large halls). Per camera (under cameras:) you may set pixel_sigma,
+# fusion_weight and min_person_score; fit them on development footage with
+# benchmarks/deploy_eval.py (docs/DEPLOYMENT_1_2_3_CAMERAS.md).
+fusion:
+  mode: default          # default | adaptive (camera-specific confidence weighting)
+  min_support: 0.0       # adaptive: a person seen by ONE camera needs weight x score >= this
+  max_cameras: 3
+
 room:
   room_points: null        # calibration for a single camera (same format as above)
   fusion_radius_m: 0.45    # used only when position uncertainty is unknown
