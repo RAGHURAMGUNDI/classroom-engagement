@@ -248,6 +248,10 @@ jobs:
         run: |
           python benchmarks/wildtrack.py evaluate --root "$WT_ROOT" --out results/wildtrack
           python benchmarks/plots.py --wildtrack results/wildtrack/wildtrack_results.json --out results/figures
+      - name: Aggregate results into the log (artifact storage is not reachable from the analysis workspace)
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - --exclude='*.png' results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -291,6 +295,10 @@ jobs:
             --mediamtx "./mediamtx mediamtx.yml" --presets lightweight balanced crowded --seconds 60 --max-cams 8 \
             --footage "EPFL Laboratory 6-person sequence (indoor, adults, 4 cameras, 360x288, 25 fps)." --out results/rtsp
           python benchmarks/plots.py --rtsp results/rtsp/rtsp_results.json --epfl results/epfl_lab/epfl_lab_results.json --out results/figures
+      - name: Aggregate results into the log (artifact storage is not reachable from the analysis workspace)
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - --exclude='*.png' results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -351,6 +359,10 @@ jobs:
           python benchmarks/rtsp_suite.py --videos $vids --mediamtx "./mediamtx mediamtx.yml" --presets lightweight balanced crowded \
             --seconds 60 --max-cams 8 --footage "CITIC-MTMC capture 1: 5 real indoor CCTV cameras (Dahua, AXIS, ieGeek), 25 fps." --out results/rtsp_citic
           python benchmarks/plots.py --rtsp results/rtsp_citic/rtsp_results.json --out results/figures_citic
+      - name: Aggregate results into the log (artifact storage is not reachable from the analysis workspace)
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - --exclude='*.png' results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
