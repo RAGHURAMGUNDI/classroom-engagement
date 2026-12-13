@@ -60,8 +60,15 @@ jobs:
       - run: pip install -r requirements.txt onnx==1.23.2
       - name: No data, media or model files tracked in Git
         run: |
-          bad=$(git ls-files | grep -Ei '\.(db|sqlite3?|mp4|avi|mov|mkv|jpe?g|png|npy|npz|pkl|onnx|csv)$' || true)
+          # Allowed exceptions, nothing about real people: SIMULATED output and its database
+          # (data/simulated/), blank/example templates (data/examples/, CSV only), and charts of
+          # aggregate numbers (docs/benchmark_figures/, PNG only). Video and models are never allowed.
+          bad=$(git ls-files | grep -Ei '\.(db|sqlite3?|mp4|avi|mov|mkv|jpe?g|png|npy|npz|pkl|onnx|csv|webm|h264)$' \
+                | grep -Ev '^data/simulated/[^ ]+\.(csv|db)$' | grep -Ev '^data/examples/[^ ]+\.csv$' \
+                | grep -Ev '^docs/benchmark_figures/[^ ]+\.png$' || true)
           if [ -n "$bad" ]; then echo "Tracked data/media files:"; echo "$bad"; exit 1; fi
+          # the simulated database must pass the disclosure audit too
+          python audit_privacy.py data/simulated/sessions/simulated_classroom.db
       - name: Disclosure audit of a simulated session database
         run: |
           python process_video.py --demo --max-minutes 4 --label "CI simulated"
