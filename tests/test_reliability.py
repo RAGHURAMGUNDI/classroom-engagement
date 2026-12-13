@@ -74,3 +74,17 @@ def test_config_validation_reports_all_problems():
     assert len(probs) >= 4 and any("approval" in x for x in probs)
     with pytest.raises(ConfigError):
         load_config(overrides={"model": {"preset": "huge"}})
+
+
+def test_ongoing_outage_is_counted():
+    """Regression (round-5 RTSP benchmark): an outage still going on, or in the last partial minute,
+    was recorded as 0 s. _outage_total adds ongoing outages to the finished ones."""
+    from ceapp.pipeline import _outage_total
+    plans = {"a": iter([FakeCap(1000)]), "b": iter([FakeCap(2)] + [FakeCap(0, opens_ok=False)] * 100)}
+    frames, _ = open_sources(["rtsp://192.168.1.50/a", "rtsp://192.168.1.50/b"],
+                             opener=lambda s: (next(plans[s[-1]]), "stream"),
+                             sleep=lambda x: None, clock=Clock(), reconnect_timeout_s=600)
+    for _ in range(10):
+        next(frames)
+    assert frames.state["dropout_s"][1] == 0           # camera b never reconnected: nothing "finished"
+    assert _outage_total(frames.state) > 0              # but its ongoing outage is counted

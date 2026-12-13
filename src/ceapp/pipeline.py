@@ -100,6 +100,8 @@ def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None, re
         idx, start = 0, clock()
         last = [None] * len(caps)
         down_since = [None] * len(caps)
+        state["down_since"] = down_since          # ongoing outages, so the last minute can count them
+        state["clock"] = clock
         next_try = [0.0] * len(caps)
         backoff = [1.0] * len(caps)
         try:
@@ -150,6 +152,17 @@ def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None, re
 
     g = gen()
     return _SourceIter(g, state), kind
+
+
+def _outage_total(state) -> float:
+    """Camera-outage seconds so far: finished outages plus the ones still going on."""
+    total = float(sum(state.get("dropout_s", [])))
+    clock = state.get("clock", time.time)
+    now = clock()
+    for since in state.get("down_since") or []:
+        if since is not None:
+            total += max(0.0, now - since)
+    return total
 
 
 class _SourceIter:
@@ -719,7 +732,7 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
             while t >= (minute + 1) * 60:
                 st = getattr(frames, "state", None)
                 if st:
-                    total = float(sum(st["dropout_s"]))
+                    total = _outage_total(st)
                     proc.camera_dropout_s, dropped_before = total - dropped_before, total
                 proc.flush_minute(minute, quiet)
                 minute += 1
@@ -744,6 +757,11 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
         if not quiet:
             print("\nStopped by user. Saving the last minute...")
     finally:
+        # Outage seconds of the last (partial) minute, including an outage still going on now
+        # (found in the round-5 RTSP benchmark: a 20 s outage was handled but recorded as 0 s).
+        st = getattr(frames, "state", None)
+        if st:
+            proc.camera_dropout_s = max(0.0, _outage_total(st) - dropped_before)
         if proc.agg.frames:
             proc.flush_minute(minute, quiet)
         summary = proc.finish()
