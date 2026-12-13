@@ -25,6 +25,10 @@ on:
         description: "Round 6: 1/2/3-camera deployment evaluation (all combos, held-out test split, tiling variants)"
         type: boolean
         default: false
+      deploy_eval_run_id:
+        description: "Round 6: only re-run the evaluation, using detections from this earlier run id"
+        type: string
+        default: ""
       citic_rtsp_only:
         description: "CITIC: only the live RTSP replay (skip model accuracy)"
         type: boolean
@@ -450,8 +454,11 @@ jobs:
           retention-days: 3
 
   deploy-evaluate:
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.deploy_benchmark
+    if: always() && github.event_name == 'workflow_dispatch' && (inputs.deploy_benchmark || inputs.deploy_eval_run_id != '')
     needs: [deploy-wt-infer, deploy-citic-infer]
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     steps:
@@ -460,9 +467,19 @@ jobs:
         with: { python-version: "3.12", cache: pip }
       - run: pip install -r requirements.txt matplotlib==3.11.2
       - uses: actions/download-artifact@v4
-        with: { pattern: "deploy-wt-*", path: cache_wt, merge-multiple: true }
+        with:
+          pattern: "deploy-wt-*"
+          path: cache_wt
+          merge-multiple: true
+          run-id: ${{ inputs.deploy_eval_run_id || github.run_id }}
+          github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
-        with: { pattern: "deploy-citic-*", path: cache_citic, merge-multiple: true }
+        with:
+          pattern: "deploy-citic-*"
+          path: cache_citic
+          merge-multiple: true
+          run-id: ${{ inputs.deploy_eval_run_id || github.run_id }}
+          github-token: ${{ github.token }}
       - name: WILDTRACK annotations and calibration only (no images needed)
         run: |
           sudo mkdir -p /mnt/wt && sudo chown $USER /mnt/wt && cd /mnt/wt
@@ -470,11 +487,11 @@ jobs:
           for i in $(seq 1 15); do curl -sSL --retry 3 -C - -o wt.zip "$url" && break; sleep 5; done
           python3 $GITHUB_WORKSPACE/benchmarks/fix_zip_extract.py wt.zip . annotations_positions/ calibrations/ && rm wt.zip
           echo "WT_ROOT=/mnt/wt/$(find . -maxdepth 3 -type d -name annotations_positions | head -1 | xargs dirname)" >> $GITHUB_ENV
-          git clone -q --depth 1 https://github.com/GTEC-UDC/citic-mtmc-dataset /mnt/citic_meta
+          git clone -q --depth 1 https://github.com/GTEC-UDC/citic-mtmc-dataset /mnt/wt/citic_meta
       - name: Evaluate every 1/2/3-camera combination (dev-tuned, test-reported)
         run: |
           ls cache_wt cache_citic
-          python benchmarks/deploy_eval.py --dataset citic --meta /mnt/citic_meta --cache cache_citic --out results/deploy || true
+          python benchmarks/deploy_eval.py --dataset citic --meta /mnt/wt/citic_meta --cache cache_citic --out results/deploy || true
           python benchmarks/deploy_eval.py --dataset wildtrack --root "$WT_ROOT" --cache cache_wt --out results/deploy
       - name: Aggregate results into the log (artifact storage is not reachable from the analysis workspace)
         if: always()
