@@ -88,3 +88,51 @@ def test_ongoing_outage_is_counted():
         next(frames)
     assert frames.state["dropout_s"][1] == 0           # camera b never reconnected: nothing "finished"
     assert _outage_total(frames.state) > 0              # but its ongoing outage is counted
+
+
+def test_best_lag_with_few_samples_does_not_crash():
+    """Regression (round-5 real-CCTV benchmark): a slow CPU gave few samples per minute and
+    a max lag longer than the series; the slicing wrapped and raised ValueError."""
+    from ceapp.research.synchrony import best_lag
+    rng = np.random.default_rng(0)
+    for n in range(6, 20):
+        a, b = rng.normal(size=n), rng.normal(size=n)
+        lag = best_lag(a, b, dt=0.5, max_lag_s=30.0)
+        assert lag is None or abs(lag) <= (n - 4) * 0.5
+
+
+def test_many_mixed_resolution_cameras_with_outage_and_slow_sampling():
+    """Regression (round-5 real-CCTV benchmark): 6-8 cameras of mixed resolution, one camera down
+    for a while, and slow sampling (few frames per minute) must not stop the session."""
+    from pathlib import Path
+    from ceapp import storage
+    from ceapp.config import load_config
+    from ceapp.pipeline import SessionProcessor, camera_specs
+    rng = np.random.default_rng(0)
+    sizes = [(720, 1280), (576, 720), (1080, 1920), (1080, 1920), (720, 1280), (720, 1280)]
+
+    def person(h, w):
+        cx, cy, s = rng.uniform(100, w - 100), rng.uniform(100, h - 100), rng.uniform(5, 60)
+        offs = np.array([[0, -1], [-.2, -1.1], [.2, -1.1], [-.4, -1], [.4, -1], [-1, 0], [1, 0], [-1.2, 1], [1.2, 1],
+                         [-1.3, 2], [1.3, 2], [-.6, 2], [.6, 2], [-.6, 3], [.6, 3], [-.6, 4], [.6, 4]])
+        return np.array([cx, cy]) + s * offs, rng.uniform(0, 1, 17)
+
+    for dt in (0.5, 3.0):
+        cfg = load_config(overrides={"cameras": [{"input": f"x{i}", "role": "front" if i == 0 else "aux"} for i in range(6)],
+                                     "privacy": {"retention_days": None}})
+        con = storage.connect(Path(":memory:"))
+        sid = storage.start_session(con, "t", "file", "m", "cpu", {})
+        proc = SessionProcessor(cfg, con, sid, camera_specs(cfg))
+        t = 0.0
+        while t < 180:
+            res, hws = [], []
+            for c, (h, w) in enumerate(sizes):
+                if c == 1 and 60 < t < 120:
+                    res.append((np.zeros((0, 17, 2)), np.zeros((0, 17)))); hws.append((720, 1280)); continue
+                ks = [person(h, w) for _ in range(int(rng.integers(0, 4)))]
+                res.append((np.array([k for k, _ in ks]).reshape(-1, 17, 2), np.array([s for _, s in ks]).reshape(-1, 17)))
+                hws.append((h, w))
+            proc.process(t, res, hws, 10.0)
+            t += dt
+            if t % 60 == 0:
+                proc.flush_minute(int(t // 60) - 1)

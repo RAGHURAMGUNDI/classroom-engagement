@@ -21,6 +21,10 @@ on:
         description: "Only the WILDTRACK multi-camera benchmark"
         type: boolean
         default: false
+      citic_rtsp_only:
+        description: "CITIC: only the live RTSP replay (skip model accuracy)"
+        type: boolean
+        default: false
       citic_benchmark:
         description: "CITIC-MTMC real indoor CCTV benchmark (CC BY-NC-SA 4.0)"
         type: boolean
@@ -307,7 +311,7 @@ jobs:
           retention-days: 14
 
   bench-citic:
-    if: github.event_name == 'workflow_dispatch' && (inputs.real_benchmark || inputs.citic_benchmark)
+    if: github.event_name == 'workflow_dispatch' && (inputs.real_benchmark || inputs.citic_benchmark || inputs.citic_rtsp_only)
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     steps:
@@ -334,7 +338,7 @@ jobs:
           for f in files: print(f["key"], f["size"])
           total = sum(f["size"] for f in files); print("total bytes", total)
           # capture1 first; all captures if the whole record is small enough for the runner
-          want = [f for f in files if "capture1" in f["key"] or total < 25e9]
+          want = [f for f in files if "capture1" in f["key"] or (total < 25e9 and not ${{ inputs.citic_rtsp_only && 'True' || 'False' }})]
           for f in want:
               dst = os.path.join("/mnt/citic/videos", f["key"])
               os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -348,6 +352,7 @@ jobs:
       - name: Download models (official sources)
         run: python download_models.py --all
       - name: Inference with the real models on real CCTV (every 10th frame, 5 cameras)
+        if: ${{ !inputs.citic_rtsp_only }}
         run: |
           python benchmarks/citic.py infer --videos /mnt/citic/videos --meta /mnt/citic/meta --captures 1 2 3 \
             --presets lightweight balanced crowded --step 10

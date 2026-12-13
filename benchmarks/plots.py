@@ -159,7 +159,7 @@ def wildtrack(R, out):
         fig.colorbar(im, ax=ax, fraction=0.05, label="share of people found")
     for ax in axes:
         ax.set_xlabel("x (m)", fontsize=8); ax.set_ylabel("y (m)", fontsize=8); ax.tick_params(labelsize=7)
-    fig.text(0.01, 0.01, SRC_WT + f" Preset: {first}. Grey = no annotated person there. Triangles = cameras "
+    fig.text(0.01, 0.01, SRC_WT + f" Preset: {first}. White = no annotated person there. Triangles = cameras "
              "(those off the map are outside the annotated area).", fontsize=7, color=MUTED)
     save(fig, out, "wt_coverage_maps.png")
 
@@ -198,6 +198,25 @@ def rtsp(R, out):
 
 
 def epfl(R, out):
+    C = {k: v["count_only"] for k, v in R["presets"].items() if "count_only" in v}
+    if C:
+        fig, axes = plt.subplots(1, 2, figsize=(10, 3.4))
+        for name, c in C.items():
+            ks = sorted(int(k) for k in c["by_cameras"])
+            axes[0].plot(ks, [c["by_cameras"][str(k)]["count_mae_mean"] for k in ks], marker="o", ms=4, lw=2,
+                         color=COL.get(name, INK), label=name)
+            g = c["gate_sensitivity_all_cameras"]
+            ss = sorted(float(x) for x in g)
+            key = lambda x: next(k for k in g if float(k) == x)
+            axes[1].plot(ss, [g[key(x)]["count_mae"] for x in ss], marker="o", ms=4, lw=2, color=COL.get(name, INK), label=name)
+            axes[1].axhline(g[key(ss[0])]["best_single_camera_mae"], color=COL.get(name, INK), lw=0.8, ls="--")
+        axes[1].set_xscale("log", base=2)
+        style(axes[0], "Head-count error vs cameras fused", "cameras fused", "MAE (people per frame)")
+        style(axes[1], "4-camera fused count vs fusion gate", "assumed foot-point error (px, log scale)", "MAE (dashed = best single camera)")
+        axes[0].set_xticks([1, 2, 3, 4]); axes[0].legend(frameon=False, fontsize=8)
+        fig.text(0.01, 0.01, "Real footage: EPFL Laboratory (indoor, 4 cameras, 360x288, adults), real models, CPU. "
+                 "Gate sweep = sensitivity analysis on the same data, not a tuned result.", fontsize=7, color=MUTED)
+        save(fig, out, "epfl_count_and_gate.png")
     P = {k: v for k, v in R["presets"].items() if "ground_plane_by_cameras" in v}
     if not P:
         return
