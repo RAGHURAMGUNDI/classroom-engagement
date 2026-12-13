@@ -97,7 +97,9 @@ def summarise(r, preset, cams, kind, process_fps, note=""):
             "latency_ms_mean": mean("latency_ms_mean"), "latency_ms_p95": mean("latency_ms_p95"),
             "read_rate_fps": r.get("read_rate_fps"), "lag_end_s": r.get("lag_end_s"),
             "camera_dropout_s": sum((m.get("camera_dropout_s") or 0) for m in mins),
-            "people_mean": mean("people_mean"), **{f"res_{k}": v for k, v in (r.get("resources") or {}).items()}}
+            "people_mean": mean("people_mean"), "frames_missing_per_camera": r.get("frames_missing_per_camera"),
+            "frames_repeated_per_camera": r.get("frames_repeated_per_camera"),
+            "longest_repeat_run_per_camera": r.get("longest_repeat_run_per_camera"), **{f"res_{k}": v for k, v in (r.get("resources") or {}).items()}}
 
 
 def main():

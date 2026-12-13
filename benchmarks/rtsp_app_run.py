@@ -21,7 +21,7 @@ from common import ResourceSampler  # noqa: E402
 from ceapp import pipeline  # noqa: E402
 from ceapp.config import load_config  # noqa: E402
 
-COUNT = {"frames": 0, "first": None, "last": None}
+COUNT = {"frames": 0, "first": None, "last": None, "none": [], "frozen": [], "frozen_max_run": [], "_prev": [], "_run": []}
 
 
 def wrap_open_sources(orig):
@@ -33,6 +33,23 @@ def wrap_open_sources(orig):
 
             def __iter__(self):
                 for item in it:
+                    t, frames = item
+                    if not COUNT["none"]:
+                        n = len(frames)
+                        COUNT.update(none=[0] * n, frozen=[0] * n, frozen_max_run=[0] * n, _prev=[None] * n, _run=[0] * n)
+                    for i, fr in enumerate(frames):        # per camera: missing frames, repeated (frozen) frames
+                        if fr is None:
+                            COUNT["none"][i] += 1
+                            COUNT["_prev"][i] = None
+                            continue
+                        h = hash(fr[::16, ::16].tobytes())
+                        if h == COUNT["_prev"][i]:
+                            COUNT["frozen"][i] += 1
+                            COUNT["_run"][i] += 1
+                            COUNT["frozen_max_run"][i] = max(COUNT["frozen_max_run"][i], COUNT["_run"][i])
+                        else:
+                            COUNT["_run"][i] = 0
+                        COUNT["_prev"][i] = h
                     now = time.time()
                     COUNT["first"] = COUNT["first"] or now
                     COUNT["last"] = now
@@ -70,6 +87,8 @@ def main():
            # each loop step reads one frame from every camera; a live source delivers source_fps of them
            "read_rate_fps": round(COUNT["frames"] / span, 2) if span else None,
            "lag_end_s": round(span - COUNT["frames"] / a.source_fps, 1) if span else None,
+           "frames_missing_per_camera": COUNT["none"], "frames_repeated_per_camera": COUNT["frozen"],
+           "longest_repeat_run_per_camera": COUNT["frozen_max_run"],
            "minutes": [{k: r.get(k) for k in keys} for r in rows], "resources": rs.summary()}
     Path(a.out).write_text(json.dumps(res, indent=1))
     print(json.dumps({k: v for k, v in res.items() if k != "minutes"}, indent=1))
