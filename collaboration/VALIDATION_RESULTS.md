@@ -307,3 +307,11 @@ With strength 3.0: 0.05 / 0.60 at ρ = 0.8 and 0.46 / 0.43 at ρ = 0.9. Syntheti
 
 ## 3.3 Real data
 None. No real classroom footage, public benchmark clips or project-Mac / C-MInDS timings yet (R1-06, deferred).
+
+# Part 4 – Round 5: REAL FOOTAGE benchmark
+
+Everything in this part used real research footage and the real models; nothing is simulated except where a
+condition is labelled SIMULATED (network impairments, calibration noise). Numbers and charts are in
+`docs/REAL_WORLD_MULTICAMERA_BENCHMARK.md`; the raw aggregates are in `docs/benchmark_results/`.
+
+Tests: 167 passed.
