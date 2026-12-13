@@ -30,7 +30,15 @@ from ..features import L_EAR, NOSE, R_EAR, PersonFeatures
 
 
 def _sigmoid(x: float) -> float:
-    return 1.0 / (1.0 + math.exp(-x))
+    """Numerically safe logistic function. Real footage produced inputs far beyond +-709
+    (e.g. a tiny, distant person whose shoulder width is near zero), where math.exp
+    overflowed and stopped the whole session (found in the round-5 RTSP benchmark)."""
+    if x != x:                       # NaN: no evidence either way
+        return 0.5
+    if x >= 0:
+        return 1.0 / (1.0 + math.exp(-min(x, 700.0)))
+    z = math.exp(max(x, -700.0))
+    return z / (1.0 + z)
 
 
 def soft_probability(value: Optional[float], threshold: float, scale: float, confidence: float,

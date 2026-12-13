@@ -221,7 +221,7 @@ def epfl(R, out):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--wildtrack"); ap.add_argument("--rtsp"); ap.add_argument("--epfl") ap.add_argument("--out", default="docs/benchmark_figures")
+    ap.add_argument("--wildtrack"); ap.add_argument("--rtsp"); ap.add_argument("--epfl"); ap.add_argument("--out", default="docs/benchmark_figures")
     a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     if a.wildtrack and Path(a.wildtrack).exists():
