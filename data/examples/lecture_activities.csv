@@ -1,0 +1,8 @@
+start_s,end_s,activity
+0,600,board_teaching
+600,780,questioning
+780,1200,presentation
+1200,1500,group_discussion
+1500,1980,independent_problem_solving
+1980,2100,transition
+2100,2700,board_teaching

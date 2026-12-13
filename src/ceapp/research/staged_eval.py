@@ -182,7 +182,7 @@ def coverage(seats: List[Dict], homographies: List[np.ndarray], image_sizes: Lis
         cams = []
         for c, (h, (w, hgt)) in enumerate(zip(homographies, image_sizes)):
             v = np.linalg.inv(h) @ np.array([s["x"], s["y"], 1.0])
-            if v[2] <= 0:
+            if abs(v[2]) < 1e-12:          # (a homography's overall sign is arbitrary)
                 continue
             u, w_ = v[0] / v[2], v[1] / v[2]
             if margin_px <= u <= w - margin_px and margin_px <= w_ <= hgt - margin_px:

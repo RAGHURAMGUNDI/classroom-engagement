@@ -1,0 +1,8 @@
+session_id,start_s,end_s,activity,source
+3,0.0,480.0,presentation,annotated
+3,480.0,840.0,independent_problem_solving,annotated
+3,840.0,1320.0,presentation,annotated
+3,1320.0,1680.0,group_discussion,annotated
+3,1680.0,1860.0,questioning,annotated
+3,1860.0,2400.0,presentation,annotated
+3,2400.0,2700.0,independent_problem_solving,annotated

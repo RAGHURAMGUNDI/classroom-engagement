@@ -13,6 +13,10 @@ on:
         description: "Also download the real RTMPose/RTMO models and verify them on Apple Silicon"
         type: boolean
         default: false
+      publish_models:
+        description: "Download the open pose (and VAD) models and attach them to the GitHub release 'models-v1'"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -124,3 +128,41 @@ jobs:
           path: |
             outputs/pose_check.json
             models/CHECKSUMS.json
+
+  # Model files are too large for Git (and must not be in it). This job downloads them from
+  # their official sources, records SHA-256 checksums and licences, and attaches them to the
+  # private release "models-v1", so the project Mac / C-MInDS can fetch them with
+  # `gh release download models-v1 -D models` (or download_models.py --from-release).
+  publish-models:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_models
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Download every preset + Silero VAD from the official sources
+        run: python download_models.py --all --vad
+      - name: Checksums and licence notes
+        run: |
+          cd models
+          find . -name '*.onnx' | sort | xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cp ../docs/licences.md LICENCES.md
+      - name: Publish to release models-v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd models
+          files=$(find . -name '*.onnx' | sort)
+          # flatten names (vad/silero_vad.onnx -> vad__silero_vad.onnx) for release assets
+          mkdir -p ../release
+          for f in $files; do cp "$f" "../release/$(echo ${f#./} | sed 's#/#__#g')"; done
+          cp SHA256SUMS.txt LICENCES.md CHECKSUMS.json ../release/ 2>/dev/null || cp SHA256SUMS.txt LICENCES.md ../release/
+          ls -la ../release
+          gh release view models-v1 >/dev/null 2>&1 || gh release create models-v1 --target "$GITHUB_SHA" \
+            --title "Pose and VAD models (open licences)" \
+            --notes "RTMPose / RTMO / YOLOX ONNX files (Apache-2.0, OpenMMLab via rtmlib) and Silero VAD (MIT), downloaded unchanged from their official sources by CI. See LICENCES.md and SHA256SUMS.txt. Fetch: gh release download models-v1 -D models, then python download_models.py --from-release to put them in place."
+          gh release upload models-v1 ../release/* --clobber

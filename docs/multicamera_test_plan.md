@@ -44,7 +44,7 @@ known answer.
 ### S8: mock lecture (closest to real use without a real class)
 
 A TA or instructor teaches a short real topic. Volunteers take notes, use laptops and talk to each other, and do
-not hold poses. A **cue sheet** (`data/staged/S8_mock_lecture_cues_TEMPLATE.csv`) times the events everyone agrees
+not hold poses. A **cue sheet** (`data/examples/S8_mock_lecture_cues_TEMPLATE.csv`) times the events everyone agrees
 to beforehand:
 
 - a late arrival at 5 min;
@@ -84,7 +84,7 @@ Move the cameras until the back rows are seen by at least two of them. Occlusion
 it finds gaps in coverage, not who will hide whom.
 
 Before each scenario, fill in a seat sheet: `data/staged/<scenario>_seats.csv`, with columns
-`seat_id,x_m,y_m,occupied,blocked`. A template is in `data/staged/`.
+`seat_id,x_m,y_m,occupied,blocked`. Templates are in `data/examples/`.
 
 ## Running and scoring
 

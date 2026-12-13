@@ -5,6 +5,8 @@ This is the ONLY step that needs the internet. After it, the app runs offline.
     python download_models.py                  # lightweight (default, for laptops)
     python download_models.py --preset balanced
     python download_models.py --all
+    python download_models.py --from-release   # copy from this repo's private release "models-v1"
+                                                 # (needs the GitHub CLI, logged in: gh auth login)
 """
 
 import argparse
@@ -53,14 +55,46 @@ def fetch_silero(models_dir: Path) -> None:
     print(f"  saved {dest} (sha256 {hashlib.sha256(dest.read_bytes()).hexdigest()[:16]}..., MIT licence copied)")
 
 
+def from_release(models_dir: Path, tag: str = "models-v1") -> None:
+    """Fetch the files CI published to the private release and put them where the app expects
+    them (asset names use '__' for folders). Checks every file against SHA256SUMS.txt."""
+    import hashlib
+    import subprocess
+    import tempfile
+    tmp = Path(tempfile.mkdtemp())
+    subprocess.run(["gh", "release", "download", tag, "-D", str(tmp)], check=True)
+    sums = {}
+    for line in (tmp / "SHA256SUMS.txt").read_text().splitlines():
+        h, name = line.split(maxsplit=1)
+        sums[name.strip().lstrip("./")] = h
+    for f in sorted(tmp.glob("*.onnx")):
+        rel = f.name.replace("__", "/")
+        digest = hashlib.sha256(f.read_bytes()).hexdigest()
+        if sums.get(rel) != digest:
+            raise SystemExit(f"Checksum mismatch for {rel}: not installed.")
+        dest = models_dir / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(f, dest)
+        print(f"  installed {rel} (sha256 ok)")
+    for extra in ("SHA256SUMS.txt", "LICENCES.md"):
+        if (tmp / extra).exists():
+            shutil.copy(tmp / extra, models_dir / extra)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--preset", choices=list(PRESETS), default=None)
     ap.add_argument("--all", action="store_true")
     ap.add_argument("--vad", action="store_true", help="also fetch the Silero VAD model (optional audio)")
+    ap.add_argument("--from-release", action="store_true",
+                    help="copy every model from this repo's private GitHub release 'models-v1'")
     args = ap.parse_args()
     cfg = load_config()
     models_dir = project_path(cfg["model"]["models_dir"])
+    if args.from_release:
+        from_release(models_dir)
+        print("\nDone. Next: python verify_pose_backend.py")
+        return
     presets = list(PRESETS) if args.all else [args.preset or cfg["model"]["preset"]]
     if args.vad:
         print("Silero VAD:")
@@ -75,7 +109,8 @@ def main():
     print("\nDone. Next: python verify_pose_backend.py   (records checksums, checks shapes and speed)")
     print("Licence note: the OpenMMLab code is Apache-2.0, but these weights were trained on third-party")
     print("datasets, some with non-commercial terms (e.g. Human-Art for the YOLOX detector). Use for")
-    print("non-commercial academic research only and see docs/licences.md. Do not redistribute the files.")
+    print("non-commercial academic research only and see docs/licences.md. Share them only inside the project")
+    print("(the private release 'models-v1'); never make them public.")
 
 
 if __name__ == "__main__":
