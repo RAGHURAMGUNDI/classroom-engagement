@@ -49,12 +49,20 @@ def load_gt(root: Path):
     lines = (root / "gt_lab_6p.txt").read_text().split("\n")
     head = lines[1].split()
     nframes, npers, gw, gh = int(head[0]), int(head[1]), int(head[2]), int(head[3])
-    cell = float(head[4])
+    # header: frames, persons, grid width, grid height, annotation interval, first, last annotated frame
+    interval = int(head[4]) if len(head) > 4 else 1
+    first = int(head[5]) if len(head) > 5 else 0
+    last = int(head[6]) if len(head) > 6 else nframes - 1
     rows = []
     for ln in lines[2:2 + nframes]:
         v = [int(x) for x in ln.split()]
         rows.append(v + [-1] * (npers - len(v)))
-    return {"frames": nframes, "persons": npers, "grid": (gw, gh), "cell": cell, "rows": rows}
+    annotated = [f for f in range(first, min(last, len(rows) - 1) + 1, max(interval, 1))]
+    on = np.mean([any(v >= 0 for v in rows[f]) for f in annotated]) if annotated else 0
+    off = np.mean([any(v >= 0 for v in rows[f]) for f in range(len(rows)) if f not in set(annotated)] or [0])
+    return {"frames": nframes, "persons": npers, "grid": (gw, gh), "interval": interval, "annotated": annotated,
+            "share_frames_with_people_annotated": round(float(on), 3), "share_frames_with_people_other": round(float(off), 3),
+            "rows": rows}
 
 
 # ---------------------------------------------------------------- inference
@@ -115,7 +123,7 @@ def gt_positions(gt, conv):
             if v < 0:
                 continue
             ix, iy = (v % gw, v // gw) if order == "row" else (v // gh, v % gh)
-            pts.append(((ix + half) * cell_scale, (iy + half) * cell_scale))
+            pts.append(((ix + half) * cell_scale, (iy + half) * cell_scale))   # cm
         out.append(pts)
     return out
 
@@ -135,6 +143,7 @@ def count_only(Hs, gt, by, frames):
     unit-free (Mahalanobis distance from pixel error propagated through each homography)."""
     from ceapp.research.fusion import homography_jacobian
     present = [sum(1 for v in row if v >= 0) for row in gt["rows"]]
+    frames = [f for f in frames if f in set(gt["annotated"])]
 
     def views_for(direction):
         out = {}
@@ -194,30 +203,30 @@ def cmd_evaluate(a):
     Hs = load_homographies(root)
     gt = load_gt(root)
     results = {"hardware": json.loads((cache / "hardware.json").read_text()),
-               "gt_header": {k: gt[k] for k in ("frames", "persons", "grid", "cell")}, "presets": {}}
+               "gt_header": {k: gt[k] for k in ("frames", "persons", "grid", "interval", "share_frames_with_people_annotated", "share_frames_with_people_other")}, "presets": {}}
     det_files = sorted(cache.glob("detections_*.json"))
     # ---- convention search on the first preset's detections (units: ground-plane units of H)
     D0 = json.loads(det_files[0].read_text())
+    annotated = set(gt["annotated"])
     convs = []
     for direction, order, half in itertools.product(("img2ground", "ground2img"), ("row", "col"), (0.0, 0.5)):
-        for cell_scale in (gt["cell"], 1.0):
-            convs.append({"direction": direction, "order": order, "half": half, "cell": cell_scale})
+        for cell_cm in (10.0, 12.5, 20.0, 25.0, 30.0):
+            convs.append({"direction": direction, "order": order, "half": half, "cell": cell_cm})
     best = None
+    recs0 = [r for r in D0["records"] if r["frame"] in annotated]
     for conv in convs:
-        G = gt_positions(gt, conv)
+        G = gt_positions(gt, conv)                   # in cm (cell size in cm); homography assumed in cm
         res = []
-        for r in D0["records"][::3]:
+        for r in recs0:
             H = Hs[r["cam"]] if conv["direction"] == "img2ground" else np.linalg.inv(Hs[r["cam"]])
             pred = [apply_h(H, [p["foot"]])[0] for p in r["people"]]
             res += nearest_residual(pred, G[r["frame"]])
         if res:
             med = float(np.median(res))
-            # normalise by the cell size so conventions in different units compare fairly
-            score = med / gt["cell"] if conv["cell"] == gt["cell"] else med
-            if best is None or score < best[0]:
-                best = (score, conv, med)
+            if best is None or med < best[0]:
+                best = (med, conv, med)
     conv = best[1]
-    unit_to_m = 0.01 if conv["cell"] == gt["cell"] else gt["cell"] / 100.0   # cell given in cm
+    unit_to_m = 0.01
     resid_m = best[2] * unit_to_m
     results["gt_convention"] = {**conv, "median_residual_m": round(resid_m, 3), "unit_to_m": unit_to_m}
     print("chosen GT convention:", results["gt_convention"])
@@ -237,7 +246,7 @@ def cmd_evaluate(a):
         preset = D["preset"]
         recs = D["records"]
         by = {(r["frame"], r["cam"]): r for r in recs}
-        frames = sorted({r["frame"] for r in recs})
+        frames = sorted({r["frame"] for r in recs} & annotated)
         lat = np.array([r["latency_ms"] for r in recs])
         R = {"images": len(recs), "resources": D["resources"],
              "latency_ms": {"mean": round(float(lat.mean()), 1), "p95": round(float(np.percentile(lat, 95)), 1)},
@@ -326,7 +335,7 @@ def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     i = sub.add_parser("infer"); i.add_argument("--root", required=True); i.add_argument("--cache", default="bench_cache/epfl_lab")
-    i.add_argument("--presets", nargs="+", default=["lightweight", "balanced", "crowded"]); i.add_argument("--step", type=int, default=5)
+    i.add_argument("--presets", nargs="+", default=["lightweight", "balanced", "crowded"]); i.add_argument("--step", type=int, default=25)
     e = sub.add_parser("evaluate"); e.add_argument("--root", required=True); e.add_argument("--cache", default="bench_cache/epfl_lab")
     e.add_argument("--out", default="results/epfl_lab")
     a = ap.parse_args()

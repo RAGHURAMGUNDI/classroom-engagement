@@ -24,7 +24,7 @@ def test_convention_search_and_perfect_fusion(tmp_path):
     rng = np.random.default_rng(0)
     nf, gw = 40, 56
     rows = [[int(rng.integers(5, 30)) + gw * int(rng.integers(5, 30)) for _ in range(6)] for _ in range(nf)]
-    (root / "gt_lab_6p.txt").write_text("1\n" + f"{nf}\t6\t56\t56\t25\t0\t{nf}\n" + "\n".join("\t".join(map(str, r)) for r in rows) + "\n")
+    (root / "gt_lab_6p.txt").write_text("1\n" + f"{nf}\t6\t56\t56\t1\t0\t{nf - 1}\n" + "\n".join("\t".join(map(str, r)) for r in rows) + "\n")
     recs = []
     for f, row in enumerate(rows):
         for c in range(4):
@@ -55,7 +55,7 @@ def test_count_only_fallback(tmp_path):
         for c in range(4):
             uv = el.apply_h(np.linalg.inv(Hs[c]), pts)
             by[(f, c)] = {"people": [{"foot": list(p), "score": 0.9} for p in uv]}
-    gt = {"rows": rows}
+    gt = {"rows": rows, "annotated": list(range(20))}
     out = el.count_only(Hs, gt, by, list(range(20)))
     assert out["homography_direction"] == "img2ground"
     assert out["by_cameras"][4]["count_mae_mean"] == 0.0 and out["by_cameras"][1]["count_mae_mean"] == 0.0

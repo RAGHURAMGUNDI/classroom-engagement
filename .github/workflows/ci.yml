@@ -287,7 +287,7 @@ jobs:
           echo "--- calibration-6p.txt"; head -40 calibration-6p.txt; echo "--- gt_lab_6p.txt"; head -20 gt_lab_6p.txt; wc -l gt_lab_6p.txt
       - name: EPFL Laboratory multi-camera accuracy (real models, indoor, 4 cameras)
         run: |
-          python benchmarks/epfl_lab.py infer --root data/epfl_lab --presets lightweight balanced crowded --step 10
+          python benchmarks/epfl_lab.py infer --root data/epfl_lab --presets lightweight balanced crowded --step 25
           python benchmarks/epfl_lab.py evaluate --root data/epfl_lab --out results/epfl_lab
       - name: Live RTSP replay at original frame rate, real models
         run: |
