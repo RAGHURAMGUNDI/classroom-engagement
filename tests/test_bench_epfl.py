@@ -42,3 +42,20 @@ def test_convention_search_and_perfect_fusion(tmp_path):
     assert R["gt_convention"]["median_residual_m"] < 0.01 and R["accuracy_reported"]
     P = R["presets"]["test"]
     assert P["fused_all_r0.5"]["recall"] == 1.0 and P["fused_all_r0.5"]["precision"] == 1.0
+
+
+def test_count_only_fallback(tmp_path):
+    """When the grid convention is unknown: fused head count vs the number of people present."""
+    Hs = [np.array([[1.0 + 0.1 * c, 0.2, 5.0 * c], [0.05, 1.5, 3.0], [0.0, 0.001 * (c + 1), 1.0]]) for c in range(4)]
+    rng = np.random.default_rng(1)
+    rows, by = [], {}
+    for f in range(20):
+        pts = rng.uniform(50, 400, (5, 2))
+        rows.append([1] * 5 + [-1])
+        for c in range(4):
+            uv = el.apply_h(np.linalg.inv(Hs[c]), pts)
+            by[(f, c)] = {"people": [{"foot": list(p), "score": 0.9} for p in uv]}
+    gt = {"rows": rows}
+    out = el.count_only(Hs, gt, by, list(range(20)))
+    assert out["homography_direction"] == "img2ground"
+    assert out["by_cameras"][4]["count_mae_mean"] == 0.0 and out["by_cameras"][1]["count_mae_mean"] == 0.0

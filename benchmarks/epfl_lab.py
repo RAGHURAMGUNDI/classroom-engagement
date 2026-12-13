@@ -128,6 +128,66 @@ def nearest_residual(pred, gt_pts):
     return list(D.min(1))
 
 
+def count_only(Hs, gt, by, frames):
+    """Head-count accuracy when the ground-truth grid convention cannot be confirmed. Needs only
+    (1) how many people the ground truth says are present in each frame and (2) one shared floor
+    coordinate system for all cameras, which the dataset's homographies provide. Fusion gating is
+    unit-free (Mahalanobis distance from pixel error propagated through each homography)."""
+    from ceapp.research.fusion import homography_jacobian
+    present = [sum(1 for v in row if v >= 0) for row in gt["rows"]]
+
+    def views_for(direction):
+        out = {}
+        for fr in frames:
+            out[fr] = {}
+            for c in range(NCAM):
+                r = by.get((fr, c))
+                if r is None:
+                    continue
+                H = Hs[c] if direction == "img2ground" else np.linalg.inv(Hs[c])
+                vv = []
+                for p in r["people"]:
+                    g = apply_h(H, [p["foot"]])[0]
+                    J = homography_jacobian(H, p["foot"])
+                    vv.append(View(g, 4.0 ** 2 * (J @ J.T) + 1e-9 * np.eye(2), c, p["score"]))
+                out[fr][c] = vv
+        return out
+
+    # direction: the one under which different cameras put the same people close together (scale-free)
+    best = None
+    for direction in ("img2ground", "ground2img"):
+        V = views_for(direction)
+        ratios = []
+        for fr in frames[::5]:
+            a, b = V[fr].get(0, []), V[fr].get(1, [])
+            allp = [v.room for vv in V[fr].values() for v in vv]
+            if len(a) and len(b) and len(allp) > 2:
+                A, B = np.asarray([v.room for v in a]), np.asarray([v.room for v in b])
+                P = np.asarray(allp)
+                spread = np.median(np.linalg.norm(P[:, None] - P[None], axis=2)) + 1e-9
+                ratios.append(np.median(np.min(np.linalg.norm(A[:, None] - B[None], axis=2), axis=1)) / spread)
+        if ratios and np.all(np.isfinite(ratios)) and (best is None or np.median(ratios) < best[1]):
+            best = (direction, float(np.median(ratios)), V)
+    direction, ratio, V = best
+    out = {"homography_direction": direction, "cross_camera_consistency": round(ratio, 3), "by_cameras": {}}
+    for k in range(1, NCAM + 1):
+        maes, rmses, biases = [], [], []
+        for sub in itertools.combinations(range(NCAM), k):
+            err = []
+            for fr in frames:
+                if any(c not in V[fr] for c in sub):
+                    continue
+                n = len(fuse_frame(V[fr], list(sub)))
+                err.append(n - present[fr])
+            e = np.asarray(err, float)
+            maes.append(np.abs(e).mean()); rmses.append(np.sqrt((e ** 2).mean())); biases.append(e.mean())
+        out["by_cameras"][k] = {"count_mae_mean": round(float(np.mean(maes)), 3), "count_mae_min": round(float(np.min(maes)), 3),
+                                "count_mae_max": round(float(np.max(maes)), 3), "count_rmse_mean": round(float(np.mean(rmses)), 3),
+                                "count_bias_mean": round(float(np.mean(biases)), 3)}
+    out["mean_people_present"] = round(float(np.mean([present[f] for f in frames])), 2)
+    return out
+
+
 def cmd_evaluate(a):
     root, cache, out = Path(a.root), Path(a.cache), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -255,8 +315,10 @@ def cmd_evaluate(a):
                 rec[f"cam{c}"] = {"missed_in_view": missed, "recovered": recovered,
                                   "recovery_rate": round(recovered / missed, 4) if missed else None}
             R["occlusion_recovery"] = rec
+        if not accuracy_ok:
+            R["count_only"] = count_only(Hs, gt, by, frames)
         results["presets"][preset] = R
-        print(preset, {k: R.get(k) for k in ("latency_ms", "fused_all_r0.5")})
+        print(preset, {k: R.get(k) for k in ("latency_ms", "fused_all_r0.5", "count_only")})
     dump(results, out / "epfl_lab_results.json")
 
 
