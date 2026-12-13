@@ -145,7 +145,7 @@ def count_only(Hs, gt, by, frames):
     present = [sum(1 for v in row if v >= 0) for row in gt["rows"]]
     frames = [f for f in frames if f in set(gt["annotated"])]
 
-    def views_for(direction):
+    def views_for(direction, sigma=4.0):
         out = {}
         for fr in frames:
             out[fr] = {}
@@ -158,7 +158,7 @@ def count_only(Hs, gt, by, frames):
                 for p in r["people"]:
                     g = apply_h(H, [p["foot"]])[0]
                     J = homography_jacobian(H, p["foot"])
-                    vv.append(View(g, 4.0 ** 2 * (J @ J.T) + 1e-9 * np.eye(2), c, p["score"]))
+                    vv.append(View(g, sigma ** 2 * (J @ J.T) + 1e-9 * np.eye(2), c, p["score"]))
                 out[fr][c] = vv
         return out
 
@@ -194,6 +194,20 @@ def count_only(Hs, gt, by, frames):
                                 "count_mae_max": round(float(np.max(maes)), 3), "count_rmse_mean": round(float(np.mean(rmses)), 3),
                                 "count_bias_mean": round(float(np.mean(biases)), 3)}
     out["mean_people_present"] = round(float(np.mean([present[f] for f in frames])), 2)
+    # Sensitivity of fused counting to the assumed foot-point pixel error (the fusion gate).
+    # Reported as a sensitivity analysis, NOT used to pick a "best" setting on this data.
+    out["gate_sensitivity_all_cameras"] = {}
+    for sigma in (2.0, 4.0, 8.0, 16.0, 32.0):
+        Vs = views_for(direction, sigma)
+        err = [len(fuse_frame(Vs[fr], list(range(NCAM)))) - present[fr] for fr in frames if all(c in Vs[fr] for c in range(NCAM))]
+        e = np.asarray(err, float)
+        single = []
+        for c in range(NCAM):
+            ec = np.asarray([len(Vs[fr].get(c, [])) - present[fr] for fr in frames], float)
+            single.append(np.abs(ec).mean())
+        out["gate_sensitivity_all_cameras"][sigma] = {"count_mae": round(float(np.abs(e).mean()), 3),
+                                                      "count_bias": round(float(e.mean()), 3),
+                                                      "best_single_camera_mae": round(float(min(single)), 3)}
     return out
 
 
