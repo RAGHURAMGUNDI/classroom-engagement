@@ -13,6 +13,10 @@ on:
         description: "Also download the real RTMPose/RTMO models and verify them on Apple Silicon"
         type: boolean
         default: false
+      real_benchmark:
+        description: "Real-footage benchmark (WILDTRACK multi-camera + EPFL live RTSP replay) with the real models"
+        type: boolean
+        default: false
       publish_models:
         description: "Download the open pose (and VAD) models and attach them to the GitHub release 'models-v1'"
         type: boolean
@@ -166,3 +170,95 @@ jobs:
             --title "Pose and VAD models (open licences)" \
             --notes "RTMPose / RTMO / YOLOX ONNX files (Apache-2.0, OpenMMLab via rtmlib) and Silero VAD (MIT), downloaded unchanged from their official sources by CI. See LICENCES.md and SHA256SUMS.txt. Fetch: gh release download models-v1 -D models, then python download_models.py --from-release to put them in place."
           gh release upload models-v1 ../release/* --clobber
+
+  # ---------------------------------------------------------------- real-footage benchmarks
+  # Downloads public research footage (never committed), runs the REAL models, uploads only
+  # aggregate results and charts as a workflow artifact. See docs/REAL_WORLD_MULTICAMERA_BENCHMARK.md.
+  bench-wildtrack:
+    if: github.event_name == 'workflow_dispatch' && inputs.real_benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt matplotlib==3.11.2
+      - name: Dataset access checks (logged, nothing hidden)
+        run: |
+          mkdir -p results
+          {
+          for u in https://vision.seas.harvard.edu/interactions/ https://osf.io/brd2c/ "https://api.osf.io/v2/nodes/brd2c/" \
+                   "https://api.osf.io/v2/nodes/brd2c/files/osfstorage/" https://huggingface.co/datasets/wintonYF/SCB-Dataset \
+                   http://documents.epfl.ch/groups/c/cv/cvlab-unit/www/data/Wildtrack/Wildtrack_dataset_full.zip \
+                   https://documents.epfl.ch/groups/c/cv/cvlab-pom-video1/www/6p-c0.avi; do
+            echo "== $u"; curl -sSIL --max-time 30 "$u" | grep -iE "^HTTP|content-length|content-type|location" || echo "unreachable"
+          done
+          echo "== OSF node JSON"; curl -sSL --max-time 30 "https://api.osf.io/v2/nodes/brd2c/" | head -c 3000; echo
+          echo "== OSF files"; curl -sSL --max-time 30 "https://api.osf.io/v2/nodes/brd2c/files/osfstorage/" | head -c 6000; echo
+          } 2>&1 | tee results/dataset_access_log.txt
+      - name: Download models (official sources)
+        run: python download_models.py --all
+      - name: Download WILDTRACK (public research release, never committed)
+        run: |
+          mkdir -p data/wildtrack && cd data/wildtrack
+          start=$(date +%s)
+          curl -sSL --retry 3 -o wt.zip http://documents.epfl.ch/groups/c/cv/cvlab-unit/www/data/Wildtrack/Wildtrack_dataset_full.zip
+          echo "zip bytes: $(stat -c %s wt.zip), seconds: $(( $(date +%s) - start ))" | tee -a ../../results/dataset_access_log.txt
+          unzip -q wt.zip && rm wt.zip
+          ls; find . -maxdepth 3 -type d | head -30
+          # the zip may contain a top-level folder
+          top=$(find . -maxdepth 2 -type d -name annotations_positions | head -1 | xargs dirname)
+          echo "WT_ROOT=$(pwd)/$top" >> $GITHUB_ENV
+          ls "$top/calibrations"/* | head -20
+          ls "$top/annotations_positions" | wc -l; ls "$top/Image_subsets"
+      - name: Inference with the real models (3 presets, every 2nd annotated frame, 7 cameras)
+        run: python benchmarks/wildtrack.py infer --root "$WT_ROOT" --presets lightweight balanced crowded --step 2
+      - name: Evaluate (app fusion code) and charts
+        run: |
+          python benchmarks/wildtrack.py evaluate --root "$WT_ROOT" --out results/wildtrack
+          python benchmarks/plots.py --wildtrack results/wildtrack/wildtrack_results.json --out results/figures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-wildtrack-aggregate
+          path: |
+            results/
+          retention-days: 14
+
+  bench-rtsp:
+    if: github.event_name == 'workflow_dispatch' && inputs.real_benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt matplotlib==3.11.2
+      - name: FFmpeg and MediaMTX
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          url=$(curl -sSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/bluenviron/mediamtx/releases/latest | grep -o 'https://[^"]*linux_amd64.tar.gz' | head -1)
+          echo "MediaMTX: $url"; curl -sSL -o mtx.tgz "$url"
+          tar xzf mtx.tgz mediamtx && ./mediamtx --help >/dev/null 2>&1; ls -la mediamtx
+      - name: Download models (official sources)
+        run: python download_models.py --all
+      - name: Download EPFL Laboratory 6-person sequence (research use; never committed)
+        run: |
+          mkdir -p data/epfl_lab results && cd data/epfl_lab
+          for c in 0 1 2 3; do curl -sSL --retry 3 -O https://documents.epfl.ch/groups/c/cv/cvlab-pom-video1/www/6p-c$c.avi; done
+          curl -sSL -O https://www.epfl.ch/labs/cvlab/wp-content/uploads/2018/08/calibration-6p.txt
+          curl -sSL -O https://www.epfl.ch/labs/cvlab/wp-content/uploads/2018/08/gt_lab_6p.txt
+          ls -la; for f in *.avi; do ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate,nb_frames -of compact $f; done
+          echo "--- calibration-6p.txt"; head -40 calibration-6p.txt; echo "--- gt_lab_6p.txt"; head -20 gt_lab_6p.txt; wc -l gt_lab_6p.txt
+      - name: Live RTSP replay at original frame rate, real models
+        run: |
+          python benchmarks/rtsp_suite.py --videos data/epfl_lab/6p-c0.avi data/epfl_lab/6p-c1.avi data/epfl_lab/6p-c2.avi data/epfl_lab/6p-c3.avi \
+            --mediamtx ./mediamtx --presets lightweight balanced crowded --seconds 60 --max-cams 8 \
+            --footage "EPFL Laboratory 6-person sequence (indoor, adults, 4 cameras, 360x288, 25 fps)." --out results/rtsp
+          python benchmarks/plots.py --rtsp results/rtsp/rtsp_results.json --out results/figures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-rtsp-aggregate
+          path: results/
+          retention-days: 14
