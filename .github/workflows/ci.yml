@@ -237,9 +237,8 @@ jobs:
           for i in $(seq 1 15); do curl -sSL --retry 3 -C - -o wt.zip "$url" && break; echo "resume attempt $i"; sleep 5; done
           echo "zip bytes: $(stat -c %s wt.zip) (expected 6807496358), seconds: $(( $(date +%s) - start ))" | tee -a $GITHUB_WORKSPACE/results/dataset_access_log.txt
           # The archive's central directory has 32-bit offsets past 4 GB (no zip64), so unzip and
-          # Python's zipfile fail; bsdtar reads the local headers in order and extracts correctly.
-          sudo apt-get install -y -qq libarchive-tools >/dev/null
-          bsdtar -xf wt.zip && rm wt.zip
+          # Python's zipfile fail; benchmarks/fix_zip_extract.py corrects the wrapped offsets (CRC-checked).
+          python3 $GITHUB_WORKSPACE/benchmarks/fix_zip_extract.py wt.zip . annotations_positions/ calibrations/ Image_subsets/ && rm wt.zip
           top=$(find . -maxdepth 3 -type d -name annotations_positions | head -1 | xargs dirname)
           echo "WT_ROOT=/mnt/wt/$top" >> $GITHUB_ENV
           ls "$top/calibrations"/*; ls "$top/annotations_positions" | wc -l; ls "$top/Image_subsets"; df -h /mnt
