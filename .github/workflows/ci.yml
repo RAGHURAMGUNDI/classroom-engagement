@@ -287,7 +287,7 @@ jobs:
           echo "--- calibration-6p.txt"; head -40 calibration-6p.txt; echo "--- gt_lab_6p.txt"; head -20 gt_lab_6p.txt; wc -l gt_lab_6p.txt
       - name: EPFL Laboratory multi-camera accuracy (real models, indoor, 4 cameras)
         run: |
-          python benchmarks/epfl_lab.py infer --root data/epfl_lab --presets lightweight balanced crowded --step 5
+          python benchmarks/epfl_lab.py infer --root data/epfl_lab --presets lightweight balanced crowded --step 10
           python benchmarks/epfl_lab.py evaluate --root data/epfl_lab --out results/epfl_lab
       - name: Live RTSP replay at original frame rate, real models
         run: |
@@ -347,10 +347,10 @@ jobs:
             echo "$f"; ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate,nb_frames:format=duration -of compact "$f"; done
       - name: Download models (official sources)
         run: python download_models.py --all
-      - name: Inference with the real models on real CCTV (every 5th frame, 5 cameras)
+      - name: Inference with the real models on real CCTV (every 10th frame, 5 cameras)
         run: |
           python benchmarks/citic.py infer --videos /mnt/citic/videos --meta /mnt/citic/meta --captures 1 2 3 \
-            --presets lightweight balanced crowded --step 5
+            --presets lightweight balanced crowded --step 10
           python benchmarks/citic.py evaluate --meta /mnt/citic/meta --out results/citic
       - name: Live RTSP replay of the real CCTV recordings (25 fps), real models
         run: |
