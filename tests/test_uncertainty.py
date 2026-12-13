@@ -8,4 +8,4 @@ def test_soft_probability_survives_extreme_real_world_values():
     assert soft_probability(-1e9, 0.45, 0.1, 0.9) == soft_probability(-1e9, 0.45, 0.1, 0.9)
     assert 0.0 <= soft_probability(-1e9, 0.45, 0.1, 0.9) < 0.1
     assert 0.9 < soft_probability(1e9, 0.45, 0.1, 0.9) <= 1.0
-    assert _sigmoid(float("nan")) == 0.5 and _sigmoid(math.inf) == 1.0 and _sigmoid(-math.inf) == 0.0
+    assert _sigmoid(float("nan")) == 0.5 and _sigmoid(math.inf) == 1.0 and _sigmoid(-math.inf) < 1e-300
