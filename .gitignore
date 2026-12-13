@@ -40,3 +40,10 @@ __pycache__/
 *.webm
 *.h264
 *.ts
+
+# Shareable, non-personal data only (simulated output and blank/example templates).
+# Real recordings, real results and anything about real students stay ignored above.
+!data/examples/
+!data/examples/**
+!data/simulated/
+!data/simulated/**

@@ -1,0 +1,9 @@
+t_s,cue,who,note
+0,lecture starts,instructor,normal teaching from the board
+300,late arrival,volunteer at R7-2,walks in and sits in the back row
+420,question to class,instructor,volunteers raise hands as they would
+600,pair discussion,everyone,turn to neighbour for 2 min
+900,lights dimmed / projector on,staff,slides only for 3 min
+1080,side camera unplugged 30 s,staff,checks reconnection and that counts fall back to front camera
+1200,early leaver,volunteer at R5-6,packs up and leaves
+1500,end,instructor,
