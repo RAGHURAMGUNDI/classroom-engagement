@@ -7,7 +7,9 @@ counting anyone twice?
 Inputs, both anonymous:
 - a SEAT SHEET written by hand before each scenario: seat_id, x_m, y_m (room metres,
   y = distance from the board), occupied (0/1), blocked (0/1 = someone sits right in
-  front of this seat as seen from the front camera; blank if not planned);
+  front of this seat as seen from the front camera; blank if not planned); optional
+  from_s, to_s = seconds from the start when the seat is occupied (late arrivals, people
+  leaving early, seat swaps in a mock lecture); blank = the whole run;
 - POINTS logged by staged_multicam_test.py: per analysed frame, the room position of
   every person found by each camera alone and by the fused result. No images, no
   identities, nothing that links a point to a volunteer.
@@ -38,8 +40,10 @@ def load_seats(path) -> List[Dict]:
             if str(r.get("occupied", "1")).strip() in ("0", ""):
                 continue
             b = str(r.get("blocked", "")).strip()
+            fr, to = str(r.get("from_s") or "").strip(), str(r.get("to_s") or "").strip()
             seats.append({"seat_id": r.get("seat_id", str(len(seats))), "x": float(r["x_m"]), "y": float(r["y_m"]),
-                          "blocked": None if b == "" else b == "1"})
+                          "blocked": None if b == "" else b == "1",
+                          "from": float(fr) if fr else None, "to": float(to) if to else None})
     if not seats:
         raise ValueError(f"{path}: no occupied seats")
     return seats
@@ -57,25 +61,36 @@ def load_points(path) -> Dict[str, Dict[float, List]]:
     return out
 
 
+def occupied_at(seat: Dict, t: float) -> bool:
+    return (seat.get("from") is None or t >= seat["from"]) and (seat.get("to") is None or t < seat["to"])
+
+
 def _band(y: float, front_until: float, middle_until: float) -> str:
     return "front" if y < front_until else "middle" if y < middle_until else "back"
 
 
 def score_source(frames: Dict[float, List], seats: List[Dict], match_radius_m: float = 0.6,
                  front_until: float = 4.0, middle_until: float = 7.0) -> Dict[str, Optional[float]]:
-    S = np.array([[s["x"], s["y"]] for s in seats])
+    S_all = np.array([[s["x"], s["y"]] for s in seats])
     bands = [_band(s["y"], front_until, middle_until) for s in seats]
     hit = np.zeros(len(seats))
+    present = np.zeros(len(seats))
     n = dup = spur = 0
     err, abserr, loc = [], [], []
     for t, pts in sorted(frames.items()):
+        act = np.array([occupied_at(s, t) for s in seats])
+        if not act.any():
+            continue
+        idx = np.where(act)[0]
+        S = S_all[idx]
+        present[idx] += 1
         n += 1
         taken = set()
         cand = []
         for k, (x, y) in enumerate(pts):
             d = np.linalg.norm(S - np.array([x, y]), axis=1)
             for j in np.where(d <= match_radius_m)[0]:
-                cand.append((float(d[j]), k, int(j)))
+                cand.append((float(d[j]), k, int(idx[j])))
         cand.sort()
         used = set()
         for d, k, j in cand:                       # one-to-one, nearest first
@@ -90,18 +105,19 @@ def score_source(frames: Dict[float, List], seats: List[Dict], match_radius_m: f
                 dup += 1                          # near a seat that already has its person
             else:
                 spur += 1
-        err.append(len(pts) - len(seats)); abserr.append(abs(len(pts) - len(seats)))
+        err.append(len(pts) - len(idx)); abserr.append(abs(len(pts) - len(idx)))
     if n == 0:
         return {"frames": 0}
-    T = n * len(seats)
-    rec = hit / n
+    T = float(present.sum())
+    rec = np.where(present > 0, hit / np.maximum(present, 1), np.nan)
 
     def mean_where(mask):
         mask = np.asarray(mask, bool)
-        return round(float(rec[mask].mean()), 3) if mask.any() else None
+        mask = mask & (present > 0)
+        return round(float(np.average(rec[mask], weights=present[mask])), 3) if mask.any() else None
     blocked = [s["blocked"] for s in seats]
     return {
-        "frames": n, "occupied": len(seats),
+        "frames": n, "occupied": len(seats), "mean_present": round(T / n, 1),
         "recall": round(float(hit.sum() / T), 3),
         "recall_front": mean_where([b == "front" for b in bands]),
         "recall_middle": mean_where([b == "middle" for b in bands]),
@@ -153,3 +169,23 @@ def verdict(res: Dict[str, Dict]) -> Dict[str, object]:
         "duplicates_ok": f["duplicates_per_100"] <= CRITERIA["max_duplicates_per_100"],
         "count_ok": abs(f["count_bias"]) <= CRITERIA["max_abs_count_bias"],
     }
+
+
+def coverage(seats: List[Dict], homographies: List[np.ndarray], image_sizes: List[tuple],
+             margin_px: float = 20.0) -> Dict[str, List[int]]:
+    """Which cameras can see each seat, from the floor calibration alone (before test day).
+    homographies: image -> room; a seat is projected back into each image and counted as
+    visible if it falls inside the frame (with a margin). Occlusion is NOT modelled: this
+    finds blind spots and overlap, not who will be hidden behind whom."""
+    out = {}
+    for s in seats:
+        cams = []
+        for c, (h, (w, hgt)) in enumerate(zip(homographies, image_sizes)):
+            v = np.linalg.inv(h) @ np.array([s["x"], s["y"], 1.0])
+            if v[2] <= 0:
+                continue
+            u, w_ = v[0] / v[2], v[1] / v[2]
+            if margin_px <= u <= w - margin_px and margin_px <= w_ <= hgt - margin_px:
+                cams.append(c)
+        out[s["seat_id"]] = cams
+    return out

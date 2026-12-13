@@ -39,6 +39,50 @@ known answer.
 | S6 | Everyone seated, then standing, turning and raising hands on cue | Movement and fast actions across cameras |
 | S7 | Same as S4, but one camera's calibration deliberately done with 4 marks only | How sensitive fusion is to calibration |
 
+| S8 | **Mock lecture, 20–30 min (almost-live use):** a real topic taught as normal; volunteers behave as they would in class, with late arrivals, early leavers, questions, pair discussion, dimmed lights and one camera unplugged for 30 s | The whole system under real-use conditions, not just seating |
+
+### S8: mock lecture (closest to real use without a real class)
+
+A TA or instructor teaches a short real topic. Volunteers take notes, use laptops and talk to each other, and do
+not hold poses. A **cue sheet** (`data/staged/S8_mock_lecture_cues_TEMPLATE.csv`) times the events everyone agrees
+to beforehand:
+
+- a late arrival at 5 min;
+- a question to the class at 7 min;
+- pair discussion at 10 min;
+- lights dimmed with the projector on at 15 min;
+- the side camera unplugged for 30 s at 18 min;
+- an early leaver at 20 min.
+
+The seat sheet records when each seat is occupied in its `from_s` and `to_s` columns, so the expected count
+changes over time.
+
+During the run, the terminal shows live counts every 5 seconds:
+
+```
+[05:10] cam0=31  cam1=34  fused=38  expected=39  (11.8 frames/s)
+```
+
+The operator can watch whether fusion follows the late arrival, the leaver and the camera outage as they happen.
+The run is scored automatically at the end.
+
+This is still a test with consenting volunteers. It is **not** a real lecture and needs no recording.
+
+### Before test day: check blind spots
+
+```
+python staged_multicam_test.py coverage --seats data/staged/seat_plan.csv --size 1920x1080
+```
+
+From the calibration alone, this lists:
+
+- seats **no camera** can see (blind spots);
+- seats only **one** camera sees (no backup if someone sits in front);
+- how many seats each camera covers.
+
+Move the cameras until the back rows are seen by at least two of them. Occlusion is not modelled in this check:
+it finds gaps in coverage, not who will hide whom.
+
 Before each scenario, fill in a seat sheet: `data/staged/<scenario>_seats.csv`, with columns
 `seat_id,x_m,y_m,occupied,blocked`. A template is in `data/staged/`.
 

@@ -12,6 +12,15 @@ Three commands:
   #    processed in memory and never saved. Logs anonymous room positions per camera and fused.
   python staged_multicam_test.py run --scenario S4_blocked --seconds 90 --confirm-consent
 
+  #    Mock lecture (almost-live use): a 20-30 min class taught as normal, with late arrivals and
+  #    early leavers written in the seat sheet's from_s / to_s columns; live counts every 5 s.
+  python staged_multicam_test.py run --scenario S8_mock_lecture --seconds 1500 --confirm-consent \
+         --seats data/staged/S8_mock_lecture_seats.csv
+
+  # 0) Before test day: which seats each camera can see (blind spots and overlap), from the
+  #    calibration only.
+  python staged_multicam_test.py coverage --seats data/staged/seat_plan.csv --size 1920x1080
+
   # 3) Score a run against its hand-written seat sheet.
   python staged_multicam_test.py score --seats data/staged/S4_blocked_seats.csv \
          --points outputs/staged/S4_blocked_points.csv
@@ -141,7 +150,8 @@ def cmd_run(a):
     con = storage.connect(Path(":memory:"))       # nothing goes into the real database
     sid = storage.start_session(con, f"staged {a.scenario}", "staged", pose.name, pose.device, {})
     proc = SessionProcessor(cfg, con, sid, specs)
-    rows, t_start, next_t, fps = [], None, 0.0, []
+    seats = se.load_seats(a.seats) if a.seats else None
+    rows, t_start, next_t, fps, last_print = [], None, 0.0, [], -1e9
     print(f"Scenario {a.scenario}: live processing for {a.seconds} s. No frames are saved. Ctrl+C to stop early.")
     with privacy.guard(cam_hosts + sorted(netaudit.resolve_hosts(cam_hosts)), active=cfg["privacy"]["block_network"]):
         try:
@@ -160,6 +170,15 @@ def cmd_run(a):
                 people, _, alone = proc.build_people(results, hws, return_views=True)
                 rows += _frame_rows(t - t_start, people, alone)
                 fps.append(1.0 / max(time.perf_counter() - t0, 1e-6))
+                if t - last_print >= a.print_every:      # live view: counts only, no images
+                    last_print = t
+                    rel = t - t_start
+                    parts = [f"cam{i}={sum(p.room is not None for p in v)}" for i, v in enumerate(alone)]
+                    parts.append(f"fused={sum(p.room is not None for p in people)}")
+                    if seats:
+                        parts.append(f"expected={sum(se.occupied_at(x, rel) for x in seats)}")
+                    print(f"[{int(rel) // 60:02d}:{int(rel) % 60:02d}] " + "  ".join(parts)
+                          + f"  ({np.median(fps[-20:]):.1f} frames/s)", flush=True)
                 next_t = t + 1.0 / a.fps
         except KeyboardInterrupt:
             print("Stopped early.")
@@ -168,6 +187,9 @@ def cmd_run(a):
     _write_points(path, rows)
     print(f"Saved {path}: {len({r[0] for r in rows})} analysed frames, "
           f"median {np.median(fps) if fps else 0:.1f} frames/s for all cameras together.")
+    if seats:
+        a.points, a.match_radius = str(path), 0.6
+        cmd_score(a)
 
 
 def cmd_score(a):
@@ -183,6 +205,26 @@ def cmd_score(a):
     print(f"Saved {out}")
 
 
+def cmd_coverage(a):
+    cfg = load_config(a.config)
+    specs = camera_specs(cfg)
+    if any(s["h"] is None for s in specs):
+        sys.exit("Every camera needs room_points (calibrate_camera.py) for a coverage check.")
+    w, h = (int(v) for v in a.size.lower().split("x"))
+    seats = se.load_seats(a.seats)
+    cov = se.coverage(seats, [s["h"] for s in specs], [(w, h)] * len(specs))
+    by_n = {}
+    for sid, cams in cov.items():
+        by_n.setdefault(len(cams), []).append(sid)
+    print(f"Coverage from calibration only ({len(specs)} cameras, {w}x{h}); occlusion not modelled.")
+    for k in sorted(by_n):
+        label = "BLIND SPOT (no camera)" if k == 0 else "one camera only (no backup if hidden)" if k == 1 \
+            else f"{k} cameras (fusion can help)"
+        print(f"  {label}: {len(by_n[k])} seats" + (f" -> {', '.join(by_n[k][:20])}" if k <= 1 else ""))
+    for c in range(len(specs)):
+        print(f"  cam{c} sees {sum(c in v for v in cov.values())} of {len(seats)} seats")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -191,10 +233,14 @@ def main():
     r = sub.add_parser("run"); r.add_argument("--scenario", required=True); r.add_argument("--seconds", type=float, default=90)
     r.add_argument("--fps", type=float, default=2.0); r.add_argument("--config", default=None)
     r.add_argument("--confirm-consent", action="store_true")
+    r.add_argument("--seats", default=None, help="seat sheet: live 'expected' count and automatic scoring at the end")
+    r.add_argument("--print-every", type=float, default=5.0)
+    v = sub.add_parser("coverage"); v.add_argument("--seats", required=True); v.add_argument("--size", default="1920x1080")
+    v.add_argument("--config", default=None)
     c = sub.add_parser("score"); c.add_argument("--seats", required=True); c.add_argument("--points", required=True)
     c.add_argument("--match-radius", type=float, default=0.6); c.add_argument("--config", default=None)
     a = ap.parse_args()
-    {"simulate": cmd_simulate, "run": cmd_run, "score": cmd_score}[a.cmd](a)
+    {"simulate": cmd_simulate, "run": cmd_run, "score": cmd_score, "coverage": cmd_coverage}[a.cmd](a)
 
 
 if __name__ == "__main__":

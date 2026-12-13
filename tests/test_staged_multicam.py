@@ -63,3 +63,65 @@ def test_live_run_refuses_without_consent_flag():
     out = subprocess.run([sys.executable, str(ROOT / "staged_multicam_test.py"), "run", "--scenario", "x"],
                          capture_output=True, text=True, cwd=ROOT, timeout=120)
     assert out.returncode != 0 and "consent" in (out.stderr + out.stdout)
+
+
+def test_time_varying_seats_late_arrival_and_leaver():
+    seats = [{"seat_id": "a", "x": 1.0, "y": 2.0, "blocked": False, "from": None, "to": None},
+             {"seat_id": "late", "x": 3.0, "y": 8.0, "blocked": False, "from": 10.0, "to": None},
+             {"seat_id": "leaver", "x": 5.0, "y": 5.0, "blocked": False, "from": None, "to": 10.0}]
+    frames = {0.0: [(1.0, 2.0), (5.0, 5.0)], 20.0: [(1.0, 2.0), (3.0, 8.0)]}
+    r = se.score_source(frames, seats)
+    assert r["recall"] == 1.0 and r["count_bias"] == 0.0 and r["spurious_per_100"] == 0.0
+    frames_bad = {0.0: [(1.0, 2.0), (5.0, 5.0)], 20.0: [(1.0, 2.0), (5.0, 5.0)]}   # leaver still "seen"
+    r2 = se.score_source(frames_bad, seats)
+    assert r2["spurious_per_100"] > 0 and r2["recall"] < 1.0
+
+
+def test_coverage_finds_blind_spots():
+    h = np.diag([0.01, 0.01, 1.0])                 # image px -> room m (1 px = 1 cm)
+    seats = [{"seat_id": "in", "x": 5.0, "y": 5.0}, {"seat_id": "out", "x": 30.0, "y": 5.0}]
+    cov = se.coverage(seats, [h, h], [(1920, 1080), (1920, 1080)])
+    assert cov["in"] == [0, 1] and cov["out"] == []
+
+
+def test_live_run_loop_on_two_video_files(tmp_path, monkeypatch):
+    """The live path end to end on two tiny local video files, with a stand-in pose model
+    (real checkpoints are exercised in CI's real-models job). Checks logging, live view and scoring."""
+    import cv2
+    import types
+    import yaml
+    sys.path.insert(0, str(ROOT))
+    import staged_multicam_test as smt
+    vids = []
+    for i in range(2):
+        p = tmp_path / f"cam{i}.mp4"
+        w = cv2.VideoWriter(str(p), cv2.VideoWriter_fourcc(*"mp4v"), 10, (320, 240))
+        for _ in range(40):
+            w.write(np.zeros((240, 320, 3), np.uint8))
+        w.release()
+        vids.append(str(p))
+    cal = {"image": [[0, 240], [320, 240], [320, 0], [0, 0], [160, 120]],
+           "room": [[0, 0], [8, 0], [8, 10], [0, 10], [4, 5]]}
+    cfg = yaml.safe_load(open(ROOT / "config.yaml"))
+    cfg["cameras"] = [{"input": v, "role": "front" if i == 0 else "aux", "room_points": cal} for i, v in enumerate(vids)]
+    cfgp = tmp_path / "cfg.yaml"
+    cfgp.write_text(yaml.safe_dump(cfg))
+    seats = tmp_path / "seats.csv"
+    seats.write_text("seat_id,x_m,y_m,occupied,blocked,from_s,to_s\na,4,5,1,0,,\n")
+
+    class FakePose:
+        name, device = "fake", "cpu"
+
+        def __call__(self, frame, **kw):
+            k = np.zeros((1, 17, 2)); s = np.full((1, 17), 0.9)
+            k[0, :, 0], k[0, :, 1] = 160, 100          # one person near the room centre
+            k[0, 5], k[0, 6] = (140, 110), (180, 110)  # shoulders
+            k[0, 0] = (160, 80)
+            return k, s
+    monkeypatch.setattr(smt, "build_pose", lambda *a, **k: FakePose())
+    monkeypatch.setattr(smt, "OUT", tmp_path / "out")
+    a = types.SimpleNamespace(scenario="T", seconds=3, fps=2.0, config=str(cfgp), confirm_consent=True,
+                              seats=str(seats), print_every=1.0)
+    smt.cmd_run(a)
+    assert (tmp_path / "out" / "T_points.csv").exists()
+    assert (tmp_path / "out" / "T_points.score.json").exists()
