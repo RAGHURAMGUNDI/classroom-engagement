@@ -338,7 +338,7 @@ jobs:
           for f in files: print(f["key"], f["size"])
           total = sum(f["size"] for f in files); print("total bytes", total)
           # capture1 first; all captures if the whole record is small enough for the runner
-          want = [f for f in files if "capture1" in f["key"] or (total < 25e9 and not ${{ inputs.citic_rtsp_only && 'True' || 'False' }})]
+          want = [f for f in files if "capture1" in f["key"] or total < 25e9]
           for f in want:
               dst = os.path.join("/mnt/citic/videos", f["key"])
               os.makedirs(os.path.dirname(dst), exist_ok=True)
