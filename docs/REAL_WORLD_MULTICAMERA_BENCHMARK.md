@@ -368,8 +368,8 @@ as a load test.
 **Maximum single-stream analysis rate:** 4.8 fps (lightweight), 2.0 fps (crowded), 1.3 fps (balanced).
 
 **The 6- and 8-camera runs and the disconnect run crashed with a `ValueError`.** The crash was in the synchrony
-lag search when few samples arrived per minute. It is now fixed (§10, item 3), and the re-run results are in
-`docs/benchmark_results/rtsp_citic_*`.
+lag search when few samples arrived per minute. It is now fixed (§10, item 3), and covered by a local 6-camera stress test. The confirming re-run on the CITIC
+streams was still running when this report was written (**PENDING**).
 
 
 
