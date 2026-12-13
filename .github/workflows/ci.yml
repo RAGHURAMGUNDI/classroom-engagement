@@ -17,6 +17,10 @@ on:
         description: "Real-footage benchmark (WILDTRACK multi-camera + EPFL live RTSP replay) with the real models"
         type: boolean
         default: false
+      rtsp_benchmark:
+        description: "Only the EPFL indoor benchmark + live RTSP replay"
+        type: boolean
+        default: false
       publish_models:
         description: "Download the open pose (and VAD) models and attach them to the GitHub release 'models-v1'"
         type: boolean
@@ -233,7 +237,7 @@ jobs:
           retention-days: 14
 
   bench-rtsp:
-    if: github.event_name == 'workflow_dispatch' && inputs.real_benchmark
+    if: github.event_name == 'workflow_dispatch' && (inputs.real_benchmark || inputs.rtsp_benchmark)
     runs-on: ubuntu-24.04
     timeout-minutes: 200
     steps:
