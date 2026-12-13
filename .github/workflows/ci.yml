@@ -236,7 +236,7 @@ jobs:
           start=$(date +%s)
           for i in $(seq 1 15); do curl -sSL --retry 3 -C - -o wt.zip "$url" && break; echo "resume attempt $i"; sleep 5; done
           echo "zip bytes: $(stat -c %s wt.zip) (expected 6807496358), seconds: $(( $(date +%s) - start ))" | tee -a $GITHUB_WORKSPACE/results/dataset_access_log.txt
-          unzip -q wt.zip "*annotations_positions/*" "*calibrations/*" "*Image_subsets/*" && rm wt.zip
+          UNZIP_DISABLE_ZIPBOMB_DETECTION=TRUE unzip -q wt.zip "*annotations_positions/*" "*calibrations/*" "*Image_subsets/*" && rm wt.zip
           top=$(find . -maxdepth 3 -type d -name annotations_positions | head -1 | xargs dirname)
           echo "WT_ROOT=/mnt/wt/$top" >> $GITHUB_ENV
           ls "$top/calibrations"/*; ls "$top/annotations_positions" | wc -l; ls "$top/Image_subsets"; df -h /mnt
