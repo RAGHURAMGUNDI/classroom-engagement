@@ -197,13 +197,37 @@ def rtsp(R, out):
     save(fig, out, "rtsp_scaling.png")
 
 
+def epfl(R, out):
+    P = {k: v for k, v in R["presets"].items() if "ground_plane_by_cameras" in v}
+    if not P:
+        return
+    src = ("Real footage: EPFL Laboratory (indoor, 4 cameras, 6 adults, 360x288), real models, CPU. "
+           f"GT convention residual {R['gt_convention']['median_residual_m']} m.")
+    fig, axes = plt.subplots(1, 3, figsize=(11, 3.4), sharey=True)
+    for ax, key in zip(axes, ("recall", "precision", "f1")):
+        for name, r in P.items():
+            ks = sorted(int(k) for k in r["ground_plane_by_cameras"])
+            c = COL.get(name, INK)
+            ax.plot(ks, [r["ground_plane_by_cameras"][str(k)][key]["mean"] for k in ks], marker="o", ms=4, lw=2, color=c, label=name)
+            ax.fill_between(ks, [r["ground_plane_by_cameras"][str(k)][key]["min"] for k in ks],
+                            [r["ground_plane_by_cameras"][str(k)][key]["max"] for k in ks], color=c, alpha=0.12, lw=0)
+        style(ax, key.capitalize() + " vs cameras fused", "cameras fused")
+        ax.set_ylim(0, 1); ax.set_xticks([1, 2, 3, 4])
+    axes[0].set_ylabel("floor-position match within 0.5 m", color=MUTED, fontsize=9)
+    axes[0].legend(frameon=False, fontsize=8)
+    fig.text(0.01, 0.01, src, fontsize=7, color=MUTED)
+    save(fig, out, "epfl_detection_vs_cameras.png")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--wildtrack"); ap.add_argument("--rtsp"); ap.add_argument("--out", default="docs/benchmark_figures")
+    ap.add_argument("--wildtrack"); ap.add_argument("--rtsp"); ap.add_argument("--epfl") ap.add_argument("--out", default="docs/benchmark_figures")
     a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     if a.wildtrack and Path(a.wildtrack).exists():
         wildtrack(json.loads(Path(a.wildtrack).read_text()), out)
+    if a.epfl and Path(a.epfl).exists():
+        epfl(json.loads(Path(a.epfl).read_text()), out)
     if a.rtsp and Path(a.rtsp).exists():
         rtsp(json.loads(Path(a.rtsp).read_text()), out)
 

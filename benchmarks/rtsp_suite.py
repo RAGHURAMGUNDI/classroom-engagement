@@ -41,7 +41,9 @@ def probe_fps(path):
 class Streams:
     def __init__(self, mediamtx, videos):
         self.videos, self.pubs = videos, {}
-        self.server = subprocess.Popen([mediamtx], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import shlex
+        self.log = open(Path(tempfile.gettempdir()) / "mediamtx.log", "w")
+        self.server = subprocess.Popen(shlex.split(mediamtx), stdout=self.log, stderr=subprocess.STDOUT)
         for _ in range(50):
             try:
                 socket.create_connection(("127.0.0.1", 8554), timeout=0.5).close()
@@ -114,7 +116,17 @@ def main():
     names = [f"cam{i}" for i in range(a.max_cams)]
     for i, n in enumerate(names):
         S.publish(n, a.videos[i % len(a.videos)])
-    time.sleep(4)
+    # wait until every stream can be read (publishers need a moment to connect)
+    for n in names:
+        for _ in range(40):
+            r = subprocess.run(["ffprobe", "-v", "error", "-rtsp_transport", "tcp", "-show_entries", "stream=codec_name",
+                                "-of", "csv=p=0", f"rtsp://{ip}:8554/{n}"], capture_output=True, text=True, timeout=20)
+            if r.stdout.strip():
+                break
+            time.sleep(0.5)
+        else:
+            print(f"WARNING: stream {n} not readable; MediaMTX log:")
+            print((Path(tempfile.gettempdir()) / "mediamtx.log").read_text()[-3000:])
     nreal = len(a.videos)
     runs = []
     try:

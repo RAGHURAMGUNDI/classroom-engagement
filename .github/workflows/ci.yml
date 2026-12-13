@@ -246,7 +246,7 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           url=$(curl -sSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/bluenviron/mediamtx/releases/latest | grep -o 'https://[^"]*linux_amd64.tar.gz' | head -1)
           echo "MediaMTX: $url"; curl -sSL -o mtx.tgz "$url"
-          tar xzf mtx.tgz mediamtx && ./mediamtx --help >/dev/null 2>&1; ls -la mediamtx
+          tar xzf mtx.tgz && ls -la mediamtx mediamtx.yml
       - name: Download models (official sources)
         run: python download_models.py --all
       - name: Download EPFL Laboratory 6-person sequence (research use; never committed)
@@ -257,12 +257,16 @@ jobs:
           curl -sSL -O https://www.epfl.ch/labs/cvlab/wp-content/uploads/2018/08/gt_lab_6p.txt
           ls -la; for f in *.avi; do ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate,nb_frames -of compact $f; done
           echo "--- calibration-6p.txt"; head -40 calibration-6p.txt; echo "--- gt_lab_6p.txt"; head -20 gt_lab_6p.txt; wc -l gt_lab_6p.txt
+      - name: EPFL Laboratory multi-camera accuracy (real models, indoor, 4 cameras)
+        run: |
+          python benchmarks/epfl_lab.py infer --root data/epfl_lab --presets lightweight balanced crowded --step 5
+          python benchmarks/epfl_lab.py evaluate --root data/epfl_lab --out results/epfl_lab
       - name: Live RTSP replay at original frame rate, real models
         run: |
           python benchmarks/rtsp_suite.py --videos data/epfl_lab/6p-c0.avi data/epfl_lab/6p-c1.avi data/epfl_lab/6p-c2.avi data/epfl_lab/6p-c3.avi \
-            --mediamtx ./mediamtx --presets lightweight balanced crowded --seconds 60 --max-cams 8 \
+            --mediamtx "./mediamtx mediamtx.yml" --presets lightweight balanced crowded --seconds 60 --max-cams 8 \
             --footage "EPFL Laboratory 6-person sequence (indoor, adults, 4 cameras, 360x288, 25 fps)." --out results/rtsp
-          python benchmarks/plots.py --rtsp results/rtsp/rtsp_results.json --out results/figures
+          python benchmarks/plots.py --rtsp results/rtsp/rtsp_results.json --epfl results/epfl_lab/epfl_lab_results.json --out results/figures
       - uses: actions/upload-artifact@v4
         if: always()
         with:
