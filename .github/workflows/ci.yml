@@ -21,6 +21,10 @@ on:
         description: "Only the WILDTRACK multi-camera benchmark"
         type: boolean
         default: false
+      citic_benchmark:
+        description: "CITIC-MTMC real indoor CCTV benchmark (CC BY-NC-SA 4.0)"
+        type: boolean
+        default: false
       rtsp_benchmark:
         description: "Only the EPFL indoor benchmark + live RTSP replay"
         type: boolean
@@ -289,5 +293,65 @@ jobs:
         if: always()
         with:
           name: bench-rtsp-aggregate
+          path: results/
+          retention-days: 14
+
+  bench-citic:
+    if: github.event_name == 'workflow_dispatch' && (inputs.real_benchmark || inputs.citic_benchmark)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt matplotlib==3.11.2
+      - name: FFmpeg and MediaMTX
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          url=$(curl -sSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/bluenviron/mediamtx/releases/latest | grep -o 'https://[^"]*linux_amd64.tar.gz' | head -1)
+          curl -sSL -o mtx.tgz "$url" && tar xzf mtx.tgz && ls -la mediamtx mediamtx.yml
+      - name: CITIC-MTMC metadata (licence, calibration, ground truth) and videos from Zenodo
+        run: |
+          mkdir -p results && sudo mkdir -p /mnt/citic && sudo chown $USER /mnt/citic
+          git clone -q --depth 1 https://github.com/GTEC-UDC/citic-mtmc-dataset /mnt/citic/meta
+          grep -A3 -i "^### License" /mnt/citic/meta/Readme.md | tee results/citic_licence.txt
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.request
+          rec = json.load(urllib.request.urlopen("https://zenodo.org/api/records/17512043", timeout=60))
+          print("title:", rec["metadata"]["title"]); print("licence:", rec["metadata"].get("license"))
+          print("access:", rec["metadata"].get("access_right"))
+          files = rec["files"]
+          for f in files: print(f["key"], f["size"])
+          total = sum(f["size"] for f in files); print("total bytes", total)
+          # capture1 first; all captures if the whole record is small enough for the runner
+          want = [f for f in files if "capture1" in f["key"] or total < 25e9]
+          for f in want:
+              dst = os.path.join("/mnt/citic/videos", f["key"])
+              os.makedirs(os.path.dirname(dst), exist_ok=True)
+              subprocess.run(["curl", "-sSL", "--retry", "5", "-C", "-", "-o", dst, f["links"]["self"]], check=True)
+              if dst.endswith(".zip"):
+                  subprocess.run(["unzip", "-q", "-o", dst, "-d", os.path.dirname(dst)], check=True); os.remove(dst)
+          PY
+          find /mnt/citic/videos -type f | head -40; du -sh /mnt/citic/videos
+          for f in $(find /mnt/citic/videos -type f \( -name "*.mp4" -o -name "*.mkv" -o -name "*.avi" \) | head -10); do
+            echo "$f"; ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate,nb_frames:format=duration -of compact "$f"; done
+      - name: Download models (official sources)
+        run: python download_models.py --all
+      - name: Inference with the real models on real CCTV (every 5th frame, 5 cameras)
+        run: |
+          python benchmarks/citic.py infer --videos /mnt/citic/videos --meta /mnt/citic/meta --captures 1 2 3 \
+            --presets lightweight balanced crowded --step 5
+          python benchmarks/citic.py evaluate --meta /mnt/citic/meta --out results/citic
+      - name: Live RTSP replay of the real CCTV recordings (25 fps), real models
+        run: |
+          vids=""; for c in HallWide HallSeg PC PF Showroom; do v=$(find /mnt/citic/videos -path "*capture1*" -iname "*$c*" \( -name "*.mp4" -o -name "*.mkv" -o -name "*.avi" \) | head -1); vids="$vids $v"; done
+          echo "videos: $vids"
+          python benchmarks/rtsp_suite.py --videos $vids --mediamtx "./mediamtx mediamtx.yml" --presets lightweight balanced crowded \
+            --seconds 60 --max-cams 8 --footage "CITIC-MTMC capture 1: 5 real indoor CCTV cameras (Dahua, AXIS, ieGeek), 25 fps." --out results/rtsp_citic
+          python benchmarks/plots.py --rtsp results/rtsp_citic/rtsp_results.json --out results/figures_citic
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-citic-aggregate
           path: results/
           retention-days: 14
