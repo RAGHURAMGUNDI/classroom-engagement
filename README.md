@@ -1,4 +1,4 @@
-# Classroom Behaviour Indicators (privacy-first)
+# Classroom Behaviour Indicators
 
 Research prototype for the IIT Bombay project **"Real-Time Classroom Engagement Using Computer Vision"**
 (Prof. Ramkumar Rajendran).
