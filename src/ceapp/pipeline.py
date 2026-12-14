@@ -225,7 +225,10 @@ def camera_specs(cfg: Dict) -> List[Dict]:
         elif c.get("room_points"):
             h = f02.homography_from_points(c["room_points"]["image"], c["room_points"]["room"])
         specs.append({"input": c.get("input"), "role": c.get("role", "front"), "h": h,
-                      "time_offset_s": float(c.get("time_offset_s") or 0.0)})
+                      "time_offset_s": float(c.get("time_offset_s") or 0.0),
+                      # round 6: camera-specific settings for 2-3 camera fusion (fitted on dev data)
+                      "pixel_sigma": c.get("pixel_sigma"), "fusion_weight": float(c.get("fusion_weight", 1.0)),
+                      "min_person_score": float(c.get("min_person_score", 0.0))})
     return specs
 
 
@@ -310,8 +313,9 @@ class SessionProcessor:
             people = [p for p in (person_features(k, s, cfg, cam, hw) for k, s in zip(kps, scores)) if p]
             f02.estimate_occlusion(people)
             rc = cfg.get("room", {})
-            f02.project(people, self.specs[cam]["h"] if cam < len(self.specs) else None,
-                        rc.get("calibration_pixel_sigma", 5.0), rc.get("seat_sigma_m", 0.15))
+            sp = self.specs[cam] if cam < len(self.specs) else {}
+            f02.project(people, sp.get("h"),
+                        sp.get("pixel_sigma") or rc.get("calibration_pixel_sigma", 5.0), rc.get("seat_sigma_m", 0.15))
             if cam < len(self.specs) and self.specs[cam]["role"] == "aux":
                 for p in people:            # side views cannot judge "facing the board"
                     p.facing_front, p.yaw = None, None
@@ -325,7 +329,16 @@ class SessionProcessor:
         if return_views:   # copies, because fuse() sets n_views on the views it keeps
             import copy
             alone = [[copy.copy(p) for p in v] for v in views]
-        people = f02.fuse(views, cfg.get("room", {}).get("fusion_radius_m", 0.45)) if multi else [p for v in views for p in v]
+        fcfg = cfg.get("fusion") or {}
+        radius = cfg.get("room", {}).get("fusion_radius_m", 0.45)
+        if multi and fcfg.get("mode", "default") == "adaptive":
+            people = f02.adaptive_fuse(views, [s.get("fusion_weight", 1.0) for s in self.specs],
+                                       [s.get("min_person_score", 0.0) for s in self.specs],
+                                       float(fcfg.get("min_support", 0.0)), radius)
+        elif multi:
+            people = f02.fuse(views, radius)
+        else:
+            people = [p for v in views for p in v]
         if return_views:
             return people, teacher, alone
         return people, teacher

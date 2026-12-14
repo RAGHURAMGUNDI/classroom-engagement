@@ -95,7 +95,8 @@ def cmd_infer(a):
     print(json.dumps(found, indent=1))
     dump(found, cache / "videos_found.json")
     for preset in a.presets:
-        pose = RTMLibPose(ROOT / "models", preset, "cpu", 0.3)
+        tiles = preset.endswith("+tiles")
+        pose = RTMLibPose(ROOT / "models", preset.replace("+tiles", ""), "cpu", 0.3)
         recs = []
         t0 = time.perf_counter()
         with ResourceSampler(0.5) as rs:
@@ -117,7 +118,7 @@ def cmd_infer(a):
                         if not ok:
                             break
                         t1 = time.perf_counter()
-                        k, s = pose(img)
+                        k, s = pose(img, tiles=tiles)
                         lat = (time.perf_counter() - t1) * 1000
                         ppl = []
                         for kk, ss in zip(k, s):
@@ -133,7 +134,7 @@ def cmd_infer(a):
                         break
                 print(f"[{preset}] {key}: {i} frames read at {fps} fps", flush=True)
         dump({"preset": preset, "step": a.step, "wall_s": time.perf_counter() - t0, "resources": rs.summary(),
-              "records": recs}, cache / f"detections_{preset}.json")
+              "records": recs}, cache / f"detections_{preset.replace('+', '_')}.json")
 
 
 def cmd_evaluate(a):

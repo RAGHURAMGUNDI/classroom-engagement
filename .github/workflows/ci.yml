@@ -21,6 +21,14 @@ on:
         description: "Only the WILDTRACK multi-camera benchmark"
         type: boolean
         default: false
+      deploy_benchmark:
+        description: "Round 6: 1/2/3-camera deployment evaluation (all combos, held-out test split, tiling variants)"
+        type: boolean
+        default: false
+      deploy_eval_run_id:
+        description: "Round 6: only re-run the evaluation, using detections from this earlier run id"
+        type: string
+        default: ""
       citic_rtsp_only:
         description: "CITIC: only the live RTSP replay (skip model accuracy)"
         type: boolean
@@ -374,3 +382,118 @@ jobs:
           name: bench-citic-aggregate
           path: results/
           retention-days: 14
+
+  # ---------------------------------------------------------------- round 6: 1 / 2 / 3 cameras
+  deploy-wt-infer:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [lightweight, balanced, crowded, "lightweight+tiles", "crowded+tiles"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt matplotlib==3.11.2
+      - run: python download_models.py --all
+      - name: WILDTRACK (research benchmarking only; never committed)
+        run: |
+          sudo mkdir -p /mnt/wt && sudo chown $USER /mnt/wt && cd /mnt/wt
+          url=http://documents.epfl.ch/groups/c/cv/cvlab-unit/www/data/Wildtrack/Wildtrack_dataset_full.zip
+          for i in $(seq 1 15); do curl -sSL --retry 3 -C - -o wt.zip "$url" && break; sleep 5; done
+          python3 $GITHUB_WORKSPACE/benchmarks/fix_zip_extract.py wt.zip . annotations_positions/ calibrations/ Image_subsets/ && rm wt.zip
+          echo "WT_ROOT=/mnt/wt/$(find . -maxdepth 3 -type d -name annotations_positions | head -1 | xargs dirname)" >> $GITHUB_ENV
+      - name: Real-model inference, one variant
+        run: python benchmarks/wildtrack.py infer --root "$WT_ROOT" --presets "${{ matrix.variant }}" --step 2 --cache cache_wt
+      - name: Keep detections for the evaluation job (workflow artifact only, 3 days, never committed)
+        run: echo "VNAME=$(echo '${{ matrix.variant }}' | tr '+' '_')" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deploy-wt-${{ env.VNAME }}
+          path: cache_wt/
+          retention-days: 3
+
+  deploy-citic-infer:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [lightweight, balanced, crowded, "lightweight+tiles", "crowded+tiles"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt matplotlib==3.11.2
+      - run: python download_models.py --all
+      - name: CITIC-MTMC (CC BY-NC-SA 4.0; never committed)
+        run: |
+          sudo mkdir -p /mnt/citic && sudo chown $USER /mnt/citic
+          git clone -q --depth 1 https://github.com/GTEC-UDC/citic-mtmc-dataset /mnt/citic/meta
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.request
+          rec = json.load(urllib.request.urlopen("https://zenodo.org/api/records/17512043", timeout=60))
+          for f in rec["files"]:
+              dst = os.path.join("/mnt/citic/videos", f["key"]); os.makedirs(os.path.dirname(dst), exist_ok=True)
+              subprocess.run(["curl", "-sSL", "--retry", "5", "-C", "-", "-o", dst, f["links"]["self"]], check=True)
+              if dst.endswith(".zip"):
+                  subprocess.run(["unzip", "-q", "-o", dst, "-d", os.path.dirname(dst)], check=True); os.remove(dst)
+          PY
+      - name: Real-model inference on the two overlapping hall CCTV cameras, one variant
+        run: |
+          python benchmarks/citic.py infer --videos /mnt/citic/videos --meta /mnt/citic/meta --captures 1 2 3 \
+            --cams HallWide HallSeg --presets "${{ matrix.variant }}" --step 10 --cache cache_citic
+          echo "VNAME=$(echo '${{ matrix.variant }}' | tr '+' '_')" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deploy-citic-${{ env.VNAME }}
+          path: cache_citic/
+          retention-days: 3
+
+  deploy-evaluate:
+    if: always() && github.event_name == 'workflow_dispatch' && (inputs.deploy_benchmark || inputs.deploy_eval_run_id != '')
+    needs: [deploy-wt-infer, deploy-citic-infer]
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt matplotlib==3.11.2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "deploy-wt-*"
+          path: cache_wt
+          merge-multiple: true
+          run-id: ${{ inputs.deploy_eval_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "deploy-citic-*"
+          path: cache_citic
+          merge-multiple: true
+          run-id: ${{ inputs.deploy_eval_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: WILDTRACK annotations and calibration only (no images needed)
+        run: |
+          sudo mkdir -p /mnt/wt && sudo chown $USER /mnt/wt && cd /mnt/wt
+          url=http://documents.epfl.ch/groups/c/cv/cvlab-unit/www/data/Wildtrack/Wildtrack_dataset_full.zip
+          for i in $(seq 1 15); do curl -sSL --retry 3 -C - -o wt.zip "$url" && break; sleep 5; done
+          python3 $GITHUB_WORKSPACE/benchmarks/fix_zip_extract.py wt.zip . annotations_positions/ calibrations/ && rm wt.zip
+          echo "WT_ROOT=/mnt/wt/$(find . -maxdepth 3 -type d -name annotations_positions | head -1 | xargs dirname)" >> $GITHUB_ENV
+          git clone -q --depth 1 https://github.com/GTEC-UDC/citic-mtmc-dataset /mnt/wt/citic_meta
+      - name: Evaluate every 1/2/3-camera combination (dev-tuned, test-reported)
+        run: |
+          ls cache_wt cache_citic
+          python benchmarks/deploy_eval.py --dataset citic --meta /mnt/wt/citic_meta --cache cache_citic --out results/deploy || true
+          python benchmarks/deploy_eval.py --dataset wildtrack --root "$WT_ROOT" --cache cache_wt --out results/deploy
+      - name: Aggregate results into the log (artifact storage is not reachable from the analysis workspace)
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - --exclude='*.png' results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"

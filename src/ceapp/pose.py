@@ -175,13 +175,41 @@ class RTMLibPose:
             return np.zeros((0, 4))
         return nms(np.vstack(found), 0.5)[:, :4]
 
+    def _one_stage_tiled(self, img: np.ndarray) -> Pose:
+        """RTMO on the full frame AND on 2x2 overlapping tiles (each tile is seen at a higher
+        effective resolution, which helps small, distant people), merged by keypoint-box NMS.
+        People cut by a tile border are usually kept from the full-frame pass."""
+        from .research.sampling import nms, tile_grid
+        ks, ss = [], []
+        k, s = self._pose(img)
+        ks.append(np.asarray(k, float).reshape(-1, 17, 2)); ss.append(np.asarray(s, float).reshape(-1, 17))
+        for x0, y0, x1, y1 in tile_grid(img.shape[0], img.shape[1], n=2, overlap=0.2):
+            k, s = self._pose(img[y0:y1, x0:x1])
+            k = np.asarray(k, float).reshape(-1, 17, 2) + np.array([x0, y0])
+            ks.append(k); ss.append(np.asarray(s, float).reshape(-1, 17))
+        K, S = np.concatenate(ks), np.concatenate(ss)
+        if len(K) == 0:
+            return K, S
+        boxes = []
+        for i in range(len(K)):
+            m = S[i] >= 0.3
+            pts = K[i][m] if m.sum() >= 2 else K[i]
+            boxes.append([*pts.min(0), *pts.max(0), float(S[i].mean()), i])
+        B = np.asarray(boxes, float)
+        kept = nms(B[:, :5].copy(), 0.5)
+        idx = []
+        for row in kept:                     # map kept boxes back to their person
+            j = int(np.argmin(np.abs(B[:, :5] - row[:5]).sum(1)))
+            idx.append(j)
+        return K[idx], S[idx]
+
     def __call__(self, frame: np.ndarray, t: float = 0.0, cam: int = 0, scale: float = 1.0,
                  tiles: bool = False) -> Pose:
         import cv2
 
         img = frame if scale == 1.0 else cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         if self._one_stage:
-            kps, scores = self._pose(img)
+            kps, scores = self._one_stage_tiled(img) if tiles else self._pose(img)
         else:
             boxes = self._detect(img, tiles)
             if len(boxes) == 0:

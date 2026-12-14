@@ -59,7 +59,12 @@ def validate_config(cfg: Dict[str, Any]) -> list:
         p.append(f"source.process_fps must be between 0 and 30 (got {fps!r})")
     if not isinstance(get("teacher", "consent") if get("teacher", "consent") is not None else False, bool):
         p.append("teacher.consent must be true or false")
-    for i, c in enumerate(cfg.get("cameras") or []):
+    cams = cfg.get("cameras") or []
+    max_cams = int((cfg.get("fusion") or {}).get("max_cameras", 3))
+    if len(cams) > max_cams:
+        p.append(f"{len(cams)} cameras configured; the deployment supports at most {max_cams} (1 = single camera, "
+                 "2 = recommended, 3 = large halls). fusion.max_cameras can be raised only for research runs.")
+    for i, c in enumerate(cams):
         if not isinstance(c, dict):
             p.append(f"cameras[{i}] must be a mapping")
             continue
