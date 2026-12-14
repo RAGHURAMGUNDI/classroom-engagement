@@ -368,8 +368,15 @@ as a load test.
 **Maximum single-stream analysis rate:** 4.8 fps (lightweight), 2.0 fps (crowded), 1.3 fps (balanced).
 
 **The 6- and 8-camera runs and the disconnect run crashed with a `ValueError`.** The crash was in the synchrony
-lag search when few samples arrived per minute. It is now fixed (§10, item 3), and covered by a local 6-camera stress test. The confirming re-run on the CITIC
-streams was still running when this report was written (**PENDING**).
+lag search when few samples arrived per minute. It is now fixed (§10, item 3). The confirming re-run on the CITIC streams ran on an AMD EPYC 9V45 runner:
+
+- **All 22 live runs completed.** No crashes, including the 6- and 8-camera runs.
+- **Camera disconnect:** recorded as 16.2 s of outage. Before the fix it was 0 s.
+- **Lightweight:** kept about 1.9 analysed fps per camera with no lag on 1–4 real CCTV streams; the most it reached
+  on one stream was 5.1 fps.
+- **Balanced and crowded:** kept about 1 fps per camera on 2–3 streams, and fell behind live at 4 or more.
+
+Results: `docs/benchmark_results/rtsp_citic_run2_after_sync_fix.json`.
 
 
 
