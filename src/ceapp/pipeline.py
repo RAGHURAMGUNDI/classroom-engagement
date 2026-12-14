@@ -245,6 +245,10 @@ class SessionProcessor:
         self.zone_hidden: Dict[int, set] = {}
         self.camera_dropout_s = 0.0       # seconds of camera outage in the current minute (reconnection)
         self.tracker = Tracker(cfg)
+        # Round 7: consent-gated individual posture records (OFF by default; refuses to start
+        # without an ethics approval reference, a consent list and a seat map).
+        from .individual import load_individual
+        self.individual = load_individual(cfg, project_path("."))
         self.agg = MinuteAggregator(cfg)
         self.actions = f05.ActionCounter(cfg, self._skeleton_model())
         self.sync = f03.SynchronyCollector(cfg)
@@ -366,6 +370,8 @@ class SessionProcessor:
             if p.pitch is not None:
                 p.head_up = bool(p.pitch >= self.thresholds.get(zone))
 
+        if self.individual is not None:
+            self.individual.update(t, [p for p in people if not p.excluded])
         states = []
         hand_onsets = 0
         for tr, prev, dt in self.tracker.update(people, t):
@@ -778,6 +784,13 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
         if proc.agg.frames:
             proc.flush_minute(minute, quiet)
         summary = proc.finish()
+        if proc.individual is not None:
+            from .individual.recorder import purge_old
+            out_dir = project_path(cfg["individual"].get("output_dir", "outputs/individual"))
+            path = proc.individual.write(out_dir, sid)
+            purge_old(out_dir, float(cfg["individual"].get("retention_days", 30)))
+            if not quiet:
+                print(f"Individual posture records (consenting students only): {path}")
         storage.end_session(con, sid)
         con.close()
         if preview:
