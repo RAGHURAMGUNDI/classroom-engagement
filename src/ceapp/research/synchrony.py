@@ -56,7 +56,10 @@ def best_lag(a: np.ndarray, b: np.ndarray, dt: float, max_lag_s: float) -> Optio
     if len(a) < 6 or len(a) != len(b) or a.std() < 1e-6 or b.std() < 1e-6:
         return None
     a, b = (a - a.mean()) / a.std(), (b - b.mean()) / b.std()
-    max_k = max(1, int(max_lag_s / dt))
+    # Never try a lag as long as the series (with few samples per minute, e.g. a slow CPU
+    # analysing many cameras, a[:len(a) - k] wrapped around and crashed the session;
+    # found in the round-5 real-CCTV benchmark).
+    max_k = max(1, min(int(max_lag_s / dt), len(a) - 4))
     best, best_k = -2.0, 0
     for k in range(-max_k, max_k + 1):
         x, y = (a[:len(a) - k], b[k:]) if k >= 0 else (a[-k:], b[:len(b) + k])

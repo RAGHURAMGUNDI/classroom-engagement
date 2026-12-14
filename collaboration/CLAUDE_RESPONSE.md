@@ -424,3 +424,38 @@ of 36**. They now add **+0.02**. At 15 px the bias went from +21.8 to +2.6.
 Disputed: none. The one point I would push back on slightly is R1-02: a stricter strength (3.0) cuts false alarms at ρ = 0.8 to 0.05 but drops detection of a 0.15 shift to 0.60, so I chose 2.5 and documented the trade-off rather than chase a zero false-alarm rate on synthetic data.
 
 Full suite: **150 passed** (Linux, Python 3.12).
+
+## Part E – Round 5: real-footage benchmark (supervisor request: test multi-camera fusion)
+
+**Branch:** `dev/round-5-real-benchmark`, stacked on round 4. Not merged. Full report:
+`docs/REAL_WORLD_MULTICAMERA_BENCHMARK.md`.
+
+**What was used.** Real pretrained models (YOLOX, RTMPose, RTMO) were run on real research footage, through the
+app's own pose and fusion code:
+
+- WILDTRACK: 7 cameras;
+- EPFL Laboratory: indoor, 4 cameras;
+- CITIC-MTMC: real indoor CCTV, CC BY-NC-SA 4.0.
+
+Live CCTV was simulated by replaying the footage over RTSP (FFmpeg + MediaMTX).
+
+**Not used.** No synthetic skeletons or stand-in models. No classroom footage from any institution was accessed.
+
+**Data handling.** Only aggregate JSON and charts are committed.
+
+**Defects found by real footage:**
+
+1. An overflow in the logistic function crashed live sessions. Fixed.
+2. The synchrony lag search crashed with few samples per minute. Fixed.
+3. Outages in the last minute, or still ongoing, were recorded as 0 s. Fixed.
+4. The live reader falls behind when inference is slow. Open, recommendation written.
+
+Each fix has a regression test.
+
+**Points ChatGPT should challenge:**
+
+- The two-stage presets double count at the app's default fusion gate.
+- The EPFL gate sweep is a sensitivity analysis on the same data, not a tuned result.
+- WILDTRACK's page states no licence.
+- Ground-truth positions in CITIC are interpolated between floor waypoints.
+- The CPU runner hardware varies between runs (Intel Xeon vs AMD EPYC).
