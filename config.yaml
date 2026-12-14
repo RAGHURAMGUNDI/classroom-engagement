@@ -112,6 +112,21 @@ cameras: []
 #    role: aux
 #    room_points: {image: [...], room: [...]}
 
+# Round 7: per-student posture records for CONSENTING students only (docs/individual_module.md).
+# OFF by default. Refuses to start without all three files/references below. Measures head
+# direction only: not eye movement, not focus or attention. No face recognition: students are
+# linked by seat through the consent list. Records stay on this machine (output_dir, owner-only
+# permissions) and are deleted after retention_days.
+individual:
+  enabled: false
+  ethics_approval_ref: ""          # e.g. IITB-IEC-2026-xxx (required)
+  consent_csv: ""                  # roll_number, seat_id, consented (yes/no), consent_date
+  seat_map_csv: ""                 # seat_id, cam, x0, y0, x1, y1 (seat box in image pixels)
+  output_dir: outputs/individual
+  retention_days: 30
+  long_head_down_s: 180            # a continuous head-down run this long counts as one episode
+  min_shoulder_px: 18              # smaller people are "not measurable" (too far from the camera)
+
 # Round 6 deployment: 1 camera works on its own, 2 cameras is the recommended set-up,
 # 3 is the maximum (large halls). Per camera (under cameras:) you may set pixel_sigma,
 # fusion_weight and min_person_score; fit them on development footage with
