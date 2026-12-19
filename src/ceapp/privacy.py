@@ -4,9 +4,11 @@ Why: the app must never send data anywhere. This guard makes any attempt by
 Python code (ours or a library's) to connect to a non-local address fail loudly.
 
 Limits (be honest about them):
-- It covers Python-level sockets. Video decoding inside OpenCV/FFmpeg uses its
-  own C code, so an rtsp:// camera stream still works and is not checked here.
-- Confirm at the operating-system level too, see docs/privacy.md.
+- It covers Python-level sockets only. Video decoding inside OpenCV/FFmpeg and
+  ONNX Runtime use native code that bypasses it.
+- It is therefore a SECOND line of defence. The real protection is the
+  operating system (docs/offline_deployment.md), and netaudit.py checks all
+  sockets of the process through the OS once a minute.
 """
 
 from __future__ import annotations

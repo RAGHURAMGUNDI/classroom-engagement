@@ -47,6 +47,7 @@ class PersonFeatures:
     cam: int = 0                          # which camera saw this person
     frame_hw: tuple = (720, 1280)
     room: Optional[np.ndarray] = None     # (x, depth) metres from board, if calibrated
+    room_cov: Optional[np.ndarray] = None # 2x2 position uncertainty (m^2) of `room`
     occlusion: float = 0.0                # share of upper-body box covered by someone nearer
     n_views: int = 1                      # cameras that saw this person (fusion)
     excluded: bool = False                # in an accessibility-excluded region

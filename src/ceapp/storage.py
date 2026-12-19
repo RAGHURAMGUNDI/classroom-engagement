@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS zone_minutes (
     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     minute INTEGER NOT NULL,
     zone TEXT NOT NULL,
-    people_mean REAL, insufficient INTEGER,
+    people_mean REAL, behaviour_people REAL, insufficient INTEGER,
     facing_front_pct REAL, head_up_pct REAL, looking_down_pct REAL, upright_pct REAL,
     hand_raises INTEGER, movement REAL,
     PRIMARY KEY (session_id, minute, zone)
@@ -65,6 +65,7 @@ MINUTE_COLS: Dict[str, str] = {
     # coverage and quality
     "n_frames": "INTEGER", "people_mean": "REAL", "people_max": "INTEGER", "coverage_pct": "REAL",
     "kpt_conf_mean": "REAL", "missing_kpt_pct": "REAL", "upright_measurable_pct": "REAL", "insufficient": "INTEGER",
+    "behaviour_people": "REAL",  # people whose behaviour is measured (not accessibility-excluded)
     # core indicators (+ F8 uncertainty)
     "facing_front_pct": "REAL", "facing_front_ci_low": "REAL", "facing_front_ci_high": "REAL",
     "head_up_pct": "REAL", "head_up_ci_low": "REAL", "head_up_ci_high": "REAL",
@@ -80,6 +81,7 @@ MINUTE_COLS: Dict[str, str] = {
     "sync_head_q": "REAL", "sync_motion_q": "REAL", "collective_transitions": "INTEGER", "sync_lag_back_s": "REAL",
     # F4 teacher
     "teacher_present_pct": "REAL", "teacher_moving_pct": "REAL", "teacher_events": "INTEGER",
+    "teacher_gesture_events": "INTEGER",
     # F5 actions
     "act_hand_raise": "INTEGER", "act_stretch": "INTEGER", "act_stand_up": "INTEGER",
     "act_writing": "INTEGER", "act_turn_to_peer": "INTEGER", "writing_pct": "REAL",
@@ -90,8 +92,10 @@ MINUTE_COLS: Dict[str, str] = {
     "latency_ms_mean": "REAL", "latency_ms_p95": "REAL", "cpu_pct": "REAL", "mem_mb": "REAL", "gpu_pct": "REAL",
     # F10 online change alerts (+1 up, -1 down, 0 none)
     "cusum_head_up": "INTEGER", "cusum_facing_front": "INTEGER", "cusum_movement": "INTEGER",
+    # F8 interval provenance
+    "ci_method": "TEXT", "id_fragmentation": "REAL",
 }
-ZONE_COLS = ["people_mean", "insufficient", "facing_front_pct", "head_up_pct", "looking_down_pct",
+ZONE_COLS = ["people_mean", "behaviour_people", "insufficient", "facing_front_pct", "head_up_pct", "looking_down_pct",
              "upright_pct", "hand_raises", "movement"]
 
 
@@ -99,11 +103,17 @@ def connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db_path))
     con.execute("PRAGMA foreign_keys = ON")
+    # Deleted rows are overwritten with zeros instead of lingering in free pages,
+    # and no -wal/-shm side files keep old pages around (review issue 8).
+    con.execute("PRAGMA secure_delete = ON")
+    con.execute("PRAGMA journal_mode = DELETE")
     con.executescript(SCHEMA)
     have = {r[1] for r in con.execute("PRAGMA table_info(minutes)")}
     for col, typ in MINUTE_COLS.items():
         if col not in have:
             con.execute(f"ALTER TABLE minutes ADD COLUMN {col} {typ}")
+    if "behaviour_people" not in {r[1] for r in con.execute("PRAGMA table_info(zone_minutes)")}:
+        con.execute("ALTER TABLE zone_minutes ADD COLUMN behaviour_people REAL")
     con.commit()
     return con
 
@@ -147,16 +157,38 @@ def end_session(con, session_id: int) -> None:
     con.commit()
 
 
-def delete_session(con, session_id: int) -> None:
-    con.execute("DELETE FROM sessions WHERE id=?", (session_id,))
+def _compact(con) -> None:
+    """Overwrite and drop freed pages so deleted values do not survive in the file."""
     con.commit()
+    con.execute("VACUUM")
+
+
+def delete_session(con, session_id: int) -> None:
+    """Delete a session and every row that belongs to it (all tables cascade)."""
+    con.execute("PRAGMA foreign_keys = ON")
+    con.execute("DELETE FROM sessions WHERE id=?", (int(session_id),))
+    _compact(con)
+
+
+def delete_profile(con, context_key: str) -> int:
+    """Delete a course baseline profile (it pools several sessions, see docs/privacy.md)."""
+    try:
+        cur = con.execute("DELETE FROM baseline_contrib WHERE context_key=?", (context_key,))
+    except sqlite3.OperationalError:
+        return 0
+    _compact(con)
+    return cur.rowcount
 
 
 def purge_older_than(con, days: Optional[float]) -> int:
-    """Retention policy: delete sessions older than `days`. Returns how many."""
+    """Retention policy: delete sessions older than `days` (their course-profile contributions cascade)."""
     if not days:
         return 0
     cutoff = time.time() - days * 86400
+    con.execute("PRAGMA foreign_keys = ON")
     cur = con.execute("DELETE FROM sessions WHERE started_at < ?", (cutoff,))
-    con.commit()
-    return cur.rowcount
+    n = cur.rowcount
+    n_prof = 0  # course-profile contributions are per session and cascade with it
+    if n or n_prof:
+        _compact(con)
+    return n

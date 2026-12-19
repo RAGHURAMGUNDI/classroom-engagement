@@ -45,7 +45,10 @@ def main():
         if "det" in files:
             fetch(spec["det_url"], files["det"])
         fetch(spec["pose_url"], files["pose"])
-    print("\nDone. These models are Apache-2.0 licensed (OpenMMLab RTMPose / RTMO / YOLOX).")
+    print("\nDone. Next: python verify_pose_backend.py   (records checksums, checks shapes and speed)")
+    print("Licence note: the OpenMMLab code is Apache-2.0, but these weights were trained on third-party")
+    print("datasets, some with non-commercial terms (e.g. Human-Art for the YOLOX detector). Use for")
+    print("non-commercial academic research only and see docs/licences.md. Do not redistribute the files.")
 
 
 if __name__ == "__main__":

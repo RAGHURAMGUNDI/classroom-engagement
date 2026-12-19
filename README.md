@@ -44,19 +44,19 @@ Try them all on a simulated class: `python process_video.py --demo --demo-camera
 | Rule | How it is enforced |
 |---|---|
 | Runs only on your computer or the IITB GPU server | Pose model runs with ONNX Runtime locally. No cloud, no LLM, no AI API anywhere. |
-| No internet at runtime | `privacy.block_network: true` blocks every outgoing connection from the program (`src/ceapp/privacy.py`). Model files are downloaded once, during setup. |
+| No internet at runtime | Enforced by the operating system ([docs/offline_deployment.md](docs/offline_deployment.md): network namespace, per-user firewall, or a camera network without internet). Inside the app: only listed LAN cameras may be opened, every socket of the process is audited through the OS once a minute, and Python-level connections are blocked. Model files are downloaded once, during setup. |
 | No video or images saved | Frames are processed in memory and dropped. A test (`tests/test_privacy.py`) checks that no image/video file is created. |
 | No faces, no identity | No face detection, recognition or emotion. Temporary track numbers last a few seconds and are never saved. |
 | Only class-level numbers stored | SQLite holds sessions, per-minute class and zone averages, and research summaries (phase, synchrony, responses, change points, grid cells). There is no table for individual people. |
-| Small groups hidden | Any minute, zone or spatial cell with fewer than `min_group_size` (default 5) people is not shown or stored. |
+| Small groups hidden | No behavioural number about fewer than `min_group_size` (default 5) people is stored or exported, including action counts, synchrony, change points, response summaries and spatial cells; hidden parts cannot be recovered by subtracting published totals (`src/ceapp/disclosure.py`, `python audit_privacy.py`). |
 | Dashboard local only | Bound to `127.0.0.1`; Streamlit telemetry switched off. |
-| Retention | Sessions older than `retention_days` (default 90) are deleted automatically; any session can be deleted in the dashboard. |
+| Retention | Sessions older than `retention_days` (default 90) are deleted automatically; any session can be deleted in the dashboard. Deletion overwrites freed pages (`secure_delete`, `VACUUM`). |
 
 More detail and how to verify: [docs/privacy.md](docs/privacy.md).
 
 ## Setup on a Mac (one time)
 
-You need **Python 3.11 or 3.12** (the Mac's built-in 3.9 is too old). Get it from
+You need **Python 3.12 or 3.13** (the Mac's built-in 3.9 is too old). Get it from
 <https://www.python.org/downloads/macos/> or `brew install python@3.12`.
 
 ```bash
@@ -151,15 +151,21 @@ Speed on your Mac is not known yet. Measure it with a sample video and check the
 
 ## Status and known limits
 
-- Tested here with simulated keypoints only (55 tests and 24 validation checks, all on simulated data). The real
-  pose model could not be downloaded in the build environment, so the first real run on your Mac is the true
-  Stage-1 test.
+- **Nothing here has been validated on real classroom video.** Indicator and feature results come from the
+  simulator. The real RTMPose/RTMO/YOLOX checkpoints have been run on GitHub's Apple Silicon runner, which
+  checked shapes, CPU-vs-CoreML agreement and speed, but not accuracy (collaboration/VALIDATION_RESULTS.md §7).
+  The CoreML provider fails on the YOLOX detector, and the app falls back to CPU for it. On your Mac, run
+  `python verify_pose_backend.py --all`. The real-video plan is [docs/validation_protocol.md](docs/validation_protocol.md).
+- Review round 1 (Dec 2026): see [collaboration/](collaboration/) for the issue-by-issue changes, test evidence,
+  the independent review, and the roadmap. Work happens on development branches; `main` changes only after approval.
+- Python 3.12 or 3.13 (numpy 2.5.3 has no 3.11 wheels).
 - Thresholds in `config.yaml` are starting guesses. They depend on camera height and angle and must be calibrated.
-- "Facing the front" assumes the camera sits near the board.
-- Zones (front/middle/back) are split by image height and need adjusting per room.
-- No validation yet against human observers (planned: COPUS-style observer coding).
+- "Head oriented to the front camera" assumes the camera sits near the board.
+- Multi-camera fusion depends on calibration quality: use 6+ floor points and check `calibration_report()`.
+- Live camera streams are not yet reconnected automatically after a drop, and time-offset correction applies to
+  recorded files only (see the roadmap).
+- Model weights carry training-data terms, some non-commercial ([docs/licences.md](docs/licences.md)).
 - OpenPose was not used: its licence is non-commercial only and its Caffe build often fails on new CUDA versions.
-  RTMPose/RTMO are Apache-2.0 and easier to install. OpenPose can be compared later if required.
 
 ## Moving to the C-MInDS GPU server
 

@@ -13,6 +13,8 @@ homography, and people sit ~1.6 shoulder-widths above their floor point.
 from __future__ import annotations
 
 import math
+import copy
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -82,6 +84,10 @@ class SimClassroom:
     occlusion_drop: float = 0.6     # chance a heavily covered person is missed by that camera
     response_strength: float = 0.8  # how strongly students look up after a slide change / gesture
     back_lag_s: float = 0.0         # back rows react this much later (synchrony lag tests)
+    # Multi-camera realism (review issue 4). Defaults = ideal cameras.
+    cam_delay_s: Optional[List[float]] = None    # each camera's latency: its frame shows the world this much earlier
+    cam_jitter_s: Optional[List[float]] = None   # extra random 0..jitter latency per frame (fps mismatch, buffering)
+    cam_fov_x: Optional[List[Tuple[float, float]]] = None  # visible part of the image width (0..1) per camera
 
     def __post_init__(self):
         self.rng = np.random.default_rng(self.seed)
@@ -110,6 +116,8 @@ class SimClassroom:
         self.teacher_target = 5.0
         self.teacher_gesture_until = -1.0
         self.teacher_events: List[Tuple[float, str]] = []
+        self.world_t: Optional[float] = None
+        self._hist: deque = deque(maxlen=200)   # (t, students, teacher_x, gesture_until) snapshots
 
     # --------------------------------------------------------------- truth
     def phase_at(self, t: float) -> str:
@@ -153,29 +161,68 @@ class SimClassroom:
                 self.teacher_gesture_until = t + self.rng.uniform(1.5, 4)
                 self.teacher_events.append((t, "teacher_gesture"))
 
+    def advance(self, t: float, dt: float) -> None:
+        """Move the simulated world to time t and keep a snapshot (for delayed cameras)."""
+        self._step(t, dt)
+        self.world_t = t
+        self._hist.append((t, [copy.copy(st) for st in self.students], self.teacher_x, self.teacher_gesture_until))
+
+    def _snapshot(self, tw: float):
+        best = None
+        for snap in self._hist:
+            if snap[0] <= tw + 1e-9:
+                best = snap
+            else:
+                break
+        return best or self._hist[0]
+
+    def render(self, ci: int, t_capture: float) -> Tuple[np.ndarray, np.ndarray]:
+        """What camera ci delivers at capture time t: the world as it was delay(+jitter) earlier."""
+        delay = (self.cam_delay_s or [0.0] * 4)[ci]
+        jit = (self.cam_jitter_s or [0.0] * 4)[ci]
+        tw = t_capture - delay - (self.rng.uniform(0, jit) if jit else 0.0)
+        snap_t, students, teacher_x, gesture_until = self._snapshot(tw)
+        H = self.H[ci]
+        people = []
+        for st in students:
+            u, v, w = project(H, st.x, st.d)
+            sw = SHOULDER_M * 300.0 / w
+            k, c = self._skeleton(st, u, v, sw, snap_t, side=(ci == 1))
+            people.append((k, c, w))
+        if self.teacher and ci == 0:
+            u, v, w = project(H, teacher_x, 0.6)
+            sw = SHOULDER_M * 300.0 / w
+            saved = self.teacher_gesture_until
+            self.teacher_gesture_until = gesture_until
+            k, c = self._teacher_skeleton(u, v, sw, snap_t)
+            self.teacher_gesture_until = saved
+            people.append((k, c, w))
+        people = self._occlude(people)
+        lo, hi = (self.cam_fov_x[ci] if self.cam_fov_x else (0.0, 1.0))
+        people = [(k, c) for k, c, _ in people
+                  if lo * W_IMG <= k[5][0] < hi * W_IMG and 0 <= k[5][1] < H_IMG]
+        if people:
+            return np.array([k for k, _ in people]), np.array([c for _, c in people])
+        return np.zeros((0, 17, 2)), np.zeros((0, 17))
+
+    def true_count_seen(self, ci_list=None) -> int:
+        """People inside at least one camera's field of view (ground truth for counting)."""
+        seen = 0
+        for st in self.students:
+            for ci, H in enumerate(self.H):
+                if ci_list is not None and ci not in ci_list:
+                    continue
+                u, _, w = project(H, st.x, st.d)
+                lo, hi = (self.cam_fov_x[ci] if self.cam_fov_x else (0.0, 1.0))
+                if lo * W_IMG <= u < hi * W_IMG:
+                    seen += 1
+                    break
+        return seen
+
     def frame(self, t: float, dt: float) -> List[Tuple[np.ndarray, np.ndarray]]:
         """Advance to time t and return, for each camera, (keypoints (N,17,2), scores (N,17))."""
-        self._step(t, dt)
-        out = []
-        for ci, H in enumerate(self.H):
-            people = []
-            for st in self.students:
-                u, v, w = project(H, st.x, st.d)
-                sw = SHOULDER_M * 300.0 / w
-                k, c = self._skeleton(st, u, v, sw, t, side=(ci == 1))
-                people.append((k, c, w))
-            if self.teacher and ci == 0:
-                u, v, w = project(H, self.teacher_x, 0.6)
-                sw = SHOULDER_M * 300.0 / w
-                k, c = self._teacher_skeleton(u, v, sw, t)
-                people.append((k, c, w))
-            people = self._occlude(people)
-            people = [(k, c) for k, c, _ in people if 0 <= k[5][0] < W_IMG and 0 <= k[5][1] < H_IMG]
-            if people:
-                out.append((np.array([k for k, _ in people]), np.array([c for _, c in people])))
-            else:
-                out.append((np.zeros((0, 17, 2)), np.zeros((0, 17))))
-        return out
+        self.advance(t, dt)
+        return [self.render(ci, t) for ci in range(len(self.H))]
 
     def _occlude(self, people):
         """Miss some people heavily covered by nearer people (smaller w = nearer)."""
@@ -274,26 +321,57 @@ class SyntheticPose:
         self._dt = 0.5
 
     def __call__(self, frame, t: float = 0.0, cam: int = 0, scale: float = 1.0, tiles: bool = False):
-        if self._t is None or t != self._t:
-            self._dt = 0.5 if self._t is None else max(t - self._t, 1e-3)
-            self._cache = self.sim.frame(t, self._dt)
-            self._t = t
-        return self._cache[cam]
+        """t = capture time of this camera's frame (after any configured time-offset correction)."""
+        if self.sim.world_t is None or t > self.sim.world_t + 1e-9:
+            dt = 0.5 if self.sim.world_t is None else max(t - self.sim.world_t, 1e-3)
+            self.sim.advance(t, dt)
+        key = (round(t, 6), cam)
+        if self._cache is None or self._cache[0] != key:
+            self._cache = (key, self.sim.render(cam, t))
+        return self._cache[1]
+
+
+CALIB_ROOM_PTS = [(1.0, 1.5), (9.0, 1.5), (1.0, 8.5), (9.0, 8.5), (5.0, 5.0), (3.0, 7.0)]
+
+
+def noisy_homography(h_room_to_img: np.ndarray, noise_px: float, rng, n_pts: int = 4) -> np.ndarray:
+    """Image -> room homography estimated like a real calibration: click n floor points
+    in the image (with pixel error noise_px) and solve the DLT."""
+    from .research.fusion import homography_from_points
+    room = CALIB_ROOM_PTS[:n_pts]
+    img = []
+    for x, d in room:
+        u, v, _ = project(h_room_to_img, x, d)
+        img.append((u + rng.normal(0, noise_px), v + rng.normal(0, noise_px)))
+    return homography_from_points(img, room)
 
 
 def demo_setup(minutes: float = 45, cameras: int = 1, seed: int = 7, use_schedule: bool = False,
-               rows: int = 6, cols: int = 6, occlusion_drop: float = 0.6):
-    """Config overrides + simulator for a demo/validation run. Returns (overrides, sim)."""
-    sim = SimClassroom(cameras=cameras, seed=seed, rows=rows, cols=cols, occlusion_drop=occlusion_drop)
+               rows: int = 6, cols: int = 6, occlusion_drop: float = 0.6, calib_noise_px: float = 0.0,
+               cam_delay_s=None, cam_jitter_s=None, cam_fov_x=None, time_offset_s=None, calib_points: int = 6):
+    """Config overrides + simulator for a demo/validation run. Returns (overrides, sim).
+
+    calib_noise_px: pixel error of the clicked calibration points (0 = exact homography).
+    cam_delay_s / cam_jitter_s / cam_fov_x: simulated camera latency, jitter and field of view.
+    time_offset_s: the per-camera offset correction given to the app (None = no correction).
+    """
+    sim = SimClassroom(cameras=cameras, seed=seed, rows=rows, cols=cols, occlusion_drop=occlusion_drop,
+                       cam_delay_s=cam_delay_s, cam_jitter_s=cam_jitter_s, cam_fov_x=cam_fov_x)
+    crng = np.random.default_rng(seed + 1000)
     cams = []
     for i, h in enumerate(sim.H):
-        cams.append({"input": f"simulated-camera-{i}", "role": "front" if i == 0 else "aux",
-                     "homography": np.linalg.inv(h).tolist()})  # image -> room
+        hom = np.linalg.inv(h) if not calib_noise_px else noisy_homography(h, calib_noise_px, crng, calib_points)
+        cam = {"input": f"simulated-camera-{i}", "role": "front" if i == 0 else "aux",
+               "homography": (hom / hom[2, 2]).tolist()}  # image -> room
+        if time_offset_s is not None:
+            cam["time_offset_s"] = float(time_offset_s[i])
+        cams.append(cam)
     over = {
         "model": {"backend": "synthetic"},
         "source": {"label": f"DEMO - simulated class, {cameras} camera(s) (not real data)", "process_fps": 2},
         "cameras": cams,
         "room": {"fusion_radius_m": 0.45, "front_until_m": 4.0, "middle_until_m": 7.0,
+                 "calibration_pixel_sigma": max(float(calib_noise_px), 2.0),
                  "width_m": sim.width_m, "depth_m": sim.depth_m},
         "teacher": {"region": [0.0, 0.76, 1.0, 1.0], "camera": 0,
                     "events": [[t, k] for t, k in sim.events]},

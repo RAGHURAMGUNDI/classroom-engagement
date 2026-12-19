@@ -1,18 +1,27 @@
 """F7: spatial participation inequality.
 
 Is participation spread evenly across the room, or concentrated in some
-areas (e.g. front rows)? The room is split into a grid (rows x cols, image or
-room coordinates). Over windows of `window_minutes`, each cell gets:
-people visible, head-up share, hand raises per person-minute, movement.
+areas (e.g. front rows)? The room is split into cells: each ROW of cells is
+one of the zones (front, middle, back), split into `spatial.cols` columns,
+so cells are always sub-divisions of zones (disclosure rule R3: two published
+groupings can never be differenced into a thin strip of seats).
 
-Cells with fewer than `min_group_size` people on average are left out
-entirely (privacy, and too few people for a fair number).
+Over windows of `window_minutes`, each cell gets: people visible, share of
+students with head raised, hand-raise events per person-minute, movement.
 
-Per window, across eligible cells:
-- Gini coefficient of hand-raise rate and of head-up share (0 = perfectly
+Disclosure control (src/ceapp/disclosure.py):
+- R1/R4: a cell is stored only if it had at least `min_group_size` people in
+  EVERY minute of the window (so a suppressed minute cannot be recovered as
+  window total minus published minutes);
+- R2: within each zone and across the room, the suppressed cells together
+  hold 0 or at least `min_group_size` people; otherwise more cells are
+  suppressed.
+
+Per window, across stored cells:
+- Gini coefficient of hand-raise rate and of head-raised share (0 = perfectly
   even, towards 1 = concentrated in few cells)
-- front-to-back gradient: change in head-up share per row moving back
-  (negative = less head-up further back)
+- front-to-back gradient: change in head-raised share per zone moving back
+  (negative = less further back)
 """
 
 from __future__ import annotations
@@ -21,6 +30,14 @@ from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 
 import numpy as np
+
+from ..disclosure import complementary
+
+ZONE_ROW = {"front": 0, "middle": 1, "back": 2}
+
+
+def _r(x, nd):
+    return None if x is None else round(x, nd)
 
 
 def gini(values) -> Optional[float]:
@@ -43,27 +60,37 @@ def gradient(rows: List[int], values: List[float]) -> Optional[float]:
 class SpatialCollector:
     def __init__(self, cfg: Dict):
         s = cfg.get("spatial", {})
-        self.rows, self.cols = s.get("rows", 3), s.get("cols", 2)
+        self.cols = s.get("cols", 2)
         self.window_s = 60 * s.get("window_minutes", 5)
         self.min_group = cfg["privacy"]["min_group_size"]
-        self.room_depth = cfg.get("room", {}).get("depth_m")
         self.room_width = cfg.get("room", {}).get("width_m")
+        self.cfg = cfg
         self.window_start = 0.0
         self._reset()
 
     def _reset(self):
         self.frames = 0
         self.cells = defaultdict(lambda: {"pf": 0, "up": 0.0, "up_n": 0, "hands": 0, "move": 0.0, "move_n": 0})
+        # per-minute people counts per cell, for rule R4
+        self.minute_frames: Dict[int, int] = defaultdict(int)
+        self.minute_people: Dict[Tuple[int, int], Dict[int, int]] = defaultdict(lambda: defaultdict(int))
 
     def cell_of(self, s: Dict) -> Tuple[int, int]:
-        """Row 0 = front. Uses room depth if calibrated, otherwise image height (front = bottom)."""
-        if s.get("room") is not None and self.room_depth and self.room_width:
-            fy = float(np.clip(s["room"][1] / self.room_depth, 0, 0.999))
+        """(row, col): row = zone (0 front, 1 middle, 2 back); col across the room."""
+        zone = s.get("zone")
+        if zone is None:
+            from ..aggregate import zone_of
+            zone = zone_of(s["y_norm"], self.cfg, s.get("room"))
+        row = ZONE_ROW[zone]
+        if s.get("room") is not None and self.room_width:
             fx = float(np.clip(s["room"][0] / self.room_width, 0, 0.999))
-            return int(fy * self.rows), int(fx * self.cols)
-        fy = float(np.clip(1 - s["y_norm"], 0, 0.999))
-        fx = float(np.clip(s["x_norm"], 0, 0.999))
-        return int(fy * self.rows), int(fx * self.cols)
+        else:
+            fx = float(np.clip(s["x_norm"], 0, 0.999))
+        return row, int(fx * self.cols)
+
+    def note_minute(self, m: int) -> None:
+        """Called when a minute is saved (kept for symmetry with the minute rows)."""
+        return None
 
     def add_frame(self, t: float, states: List[Dict]) -> Optional[Dict]:
         """Returns a finished window summary when a window closes."""
@@ -72,11 +99,15 @@ class SpatialCollector:
             done = self.flush()
             self.window_start = t
         self.frames += 1
+        minute = int(t // 60)
+        self.minute_frames[minute] += 1
         for s in states:
             if s.get("excluded"):
                 continue
-            c = self.cells[self.cell_of(s)]
+            key = self.cell_of(s)
+            c = self.cells[key]
             c["pf"] += 1
+            self.minute_people[key][minute] += 1
             if s.get("p_head_up") is not None:
                 c["up"] += s["p_head_up"]
                 c["up_n"] += 1
@@ -86,18 +117,33 @@ class SpatialCollector:
                 c["move_n"] += 1
         return done
 
+    def _min_minute_people(self, key) -> float:
+        """Smallest per-minute average number of people in this cell over the window."""
+        vals = [self.minute_people[key].get(m, 0) / f for m, f in self.minute_frames.items() if f]
+        return float(min(vals)) if vals else 0.0
+
     def flush(self) -> Optional[Dict]:
         if not self.frames:
             return None
         minutes = max(self.window_s / 60.0, 1e-6)
-        span_min = None
+        keys = [(r, c) for r in range(3) for c in range(self.cols)]
+        size = {k: self._min_minute_people(k) for k in keys}  # conservative group size (R4)
+        primary = {k for k in keys if size[k] < self.min_group}
+        # R2 inside each zone, then across the room
+        supp = set()
+        for r in range(3):
+            zone_keys = [k for k in keys if k[0] == r]
+            supp |= set(complementary({k: size[k] for k in zone_keys}, [k for k in zone_keys if k in primary], self.min_group))
+        supp = set(complementary(size, supp, self.min_group))
+
         cells_out = []
-        for (r, c), v in sorted(self.cells.items()):
-            people = v["pf"] / self.frames
-            if people < self.min_group:
+        for key in keys:
+            if key in supp or key not in self.cells:
                 continue
+            v = self.cells[key]
+            people = v["pf"] / self.frames
             cells_out.append({
-                "row": r, "col": c, "people_mean": round(people, 2),
+                "row": key[0], "col": key[1], "people_mean": round(people, 2),
                 "head_up_pct": round(100 * v["up"] / v["up_n"], 1) if v["up_n"] else None,
                 "hand_rate": round(v["hands"] / (people * minutes), 4),  # raises per person-minute
                 "movement": round(v["move"] / v["move_n"], 4) if v["move_n"] else None,
@@ -106,9 +152,9 @@ class SpatialCollector:
         summary = {
             "window_start_s": round(self.window_start, 1),
             "n_cells": len(cells_out),
-            "gini_head_up": None if len(ups) < 2 else round(gini([u for _, u in ups]), 3),
-            "gini_hands": None if len(cells_out) < 2 else round(gini([c["hand_rate"] for c in cells_out]), 3),
-            "front_back_gradient": None if len(ups) < 2 else round(gradient([r for r, _ in ups], [u for _, u in ups]), 2),
+            "gini_head_up": _r(gini([u for _, u in ups]), 3),
+            "gini_hands": _r(gini([c["hand_rate"] for c in cells_out]), 3),
+            "front_back_gradient": _r(gradient([r for r, _ in ups], [u for _, u in ups]), 2),
             "cells": cells_out,
         }
         self._reset()

@@ -43,3 +43,16 @@ def test_course_profile_running_mean():
     update_profile(con, "EE101", {"head_up_pct": [80]})
     mean, sd, n = read_profile(con, "EE101")["head_up_pct"]
     assert n == 3 and abs(mean - 70) < 1e-9 and abs(sd - 10) < 1e-9
+
+
+def test_profile_contribution_deleted_with_session(tmp_path):
+    from ceapp import storage
+    con = storage.connect(tmp_path / "p.db")
+    s1 = storage.start_session(con, "a", "simulated", "x", "cpu", {})
+    s2 = storage.start_session(con, "b", "simulated", "x", "cpu", {})
+    update_profile(con, "EE101", {"head_up_pct": [60, 70]}, s1)
+    update_profile(con, "EE101", {"head_up_pct": [80, 90]}, s2)
+    assert read_profile(con, "EE101")["head_up_pct"][2] == 4
+    storage.delete_session(con, s2)
+    mean, sd, n = read_profile(con, "EE101")["head_up_pct"]
+    assert n == 2 and abs(mean - 65) < 1e-9

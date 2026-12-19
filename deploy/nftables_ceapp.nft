@@ -1,0 +1,17 @@
+# nftables rules: the dedicated user "ceapp" may talk only to loopback and the
+# approved classroom cameras. Everything else from that user is dropped and counted.
+# Install:   sudo nft -f deploy/nftables_ceapp.nft
+# Check:     sudo nft list table inet ceapp      (the "drop" counter must stay 0 in normal use)
+# Remove:    sudo nft delete table inet ceapp
+# Edit the camera set to your camera IPs (must match privacy.approved_camera_hosts).
+table inet ceapp {
+  set cameras4 { type ipv4_addr; elements = { 192.168.1.50 } }
+  chain out {
+    type filter hook output priority 0; policy accept;
+    meta skuid != "ceapp" accept
+    oifname "lo" accept
+    ip daddr @cameras4 tcp dport { 554, 80, 443 } accept     # RTSP and camera web API
+    ip daddr @cameras4 udp dport 1024-65535 accept          # RTP media for RTSP over UDP
+    counter log prefix "ceapp-blocked " drop
+  }
+}

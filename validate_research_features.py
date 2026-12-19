@@ -2,10 +2,12 @@
 
     python validate_research_features.py            # writes docs/validation_report.md
 
-Everything here uses SIMULATED data, so it checks that each method does what
-it claims under controlled conditions. It does NOT show that the indicators
-measure engagement in real classrooms; that needs approved footage and human
-observer ratings (see docs/research_features.md, "What still needs real data").
+Everything here uses SIMULATED data. These are IMPLEMENTATION CHECKS: the simulator
+was written with the same assumptions as the methods (flat floor, fixed seated height,
+posture mixes per phase that the phase rules look for), so passing them shows the code
+does what it was designed to do, not that it works on real classrooms. Checks marked
+"circular" use data generated from the very signatures the method tests for.
+Real-world validation: docs/validation_protocol.md.
 """
 
 import math
@@ -36,8 +38,10 @@ CFG = load_config()
 RESULTS = []
 
 
-def record(fid, name, metric, value, target, passed, note=""):
-    RESULTS.append((fid, name, metric, value, target, passed, note))
+def record(fid, name, metric, value, target, passed, note="", circular=False):
+    if circular:
+        note = ("CIRCULAR (simulator built from the method's own assumptions). " + note).strip()
+    RESULTS.append((fid, name, metric, value, target, bool(passed), note))
     print(f"{'PASS' if passed else 'FAIL'}  {fid} {name}: {metric} = {value} (target {target}) {note}")
 
 
@@ -70,7 +74,7 @@ def v01():
     pure = [m for m in got if sim.phase_at(m * 60) == sim.phase_at(m * 60 + 59)]  # skip boundary minutes
     acc = np.mean([got[m] == truth[m] for m in pure])
     record("F1", "Context / phase", "phase accuracy (non-boundary minutes)", f"{acc:.2f}", ">= 0.75", acc >= 0.75,
-           f"n={len(pure)} minutes")
+           f"n={len(pure)} minutes; real evaluation needs independent annotations (evaluate_phases.py)", circular=True)
     cons = rows(con, "SELECT phase, AVG(phase_consistent_pct) FROM minutes WHERE session_id=? GROUP BY phase", sid)
     record("F1", "Context / phase", "phase-consistent posture by phase", ", ".join(f"{p}: {v:.0f}%" for p, v in cons if v),
            "computed for each phase", True)
@@ -86,6 +90,11 @@ def v02():
         n_true = len(sim.students)
         if cams == 2:
             mv = rows(con, "SELECT AVG(multi_view_pct), AVG(occlusion_pct) FROM minutes WHERE session_id=?", sid)[0]
+    import validate_multicamera as VM
+    r5 = VM.run_scenario(2, {"calib_noise_px": 5}, minutes=1, seed=3)
+    record("F2", "Occlusion-aware fusion", "double counting with 5 px calibration error (count bias, people)",
+           f"{r5['count_bias']:+.2f} (dup {r5['duplicates_per_100']:.2f}/100)", "|bias| < 1", abs(r5["count_bias"]) < 1,
+           "36 students; was +7.0 with the earlier greedy 0.45 m matching")
     record("F2", "Occlusion-aware fusion", "count error 1 camera -> 2 cameras (people)",
            f"{errs[1]:.2f} -> {errs[2]:.2f}", "fused error < single-camera error", errs[2] < errs[1],
            f"{n_true} students in a dense room; seen by 2 cameras: {mv[0]:.0f}%")
@@ -118,7 +127,9 @@ def v03():
 
 # --------------------------------------------------------------------- F4
 def v04():
-    con, sid, sim = sim_session(50, seed=21)
+    # teacher.consent: true, as in a pilot where the teacher agreed (without consent no
+    # teacher behaviour is analysed at all, so there would be nothing to check)
+    con, sid, sim = sim_session(50, seed=21, extra={"teacher": {"consent": True}})
     r = {(e, i): (d, p) for e, i, d, p in rows(con, "SELECT event_type, indicator, delta, p_value FROM response_events "
                                                     "WHERE session_id=?", sid)}
     d, p = r.get(("slide_change", "head_up"), (None, None))
@@ -126,10 +137,11 @@ def v04():
     record("F4", "Teacher-student response", "head-up change after slide changes (simulated true effect)",
            f"+{d:.1f} pts, p={p:.3f}" if d is not None else "n/a", "> 0 and p < 0.05", ok)
     d2, p2 = r.get(("teacher_gesture", "head_up"), (None, None))
-    ok2 = p2 is None or p2 >= 0.05
+    ok2 = p2 is not None and p2 >= 0.05   # "n/a" (not computed) is a FAIL, not a pass
     record("F4", "Teacher-student response", "after teacher gestures (simulated NO effect)",
            f"{d2:+.1f} pts, p={p2:.3f}" if d2 is not None else "n/a", "p >= 0.05 (no false finding)", ok2)
-    det = rows(con, "SELECT COUNT(*) FROM event_log WHERE session_id=? AND event_type='teacher_gesture'", sid)[0][0]
+    # skeleton event times are never stored (privacy rule R6); the per-minute count is (with consent)
+    det = rows(con, "SELECT SUM(teacher_gesture_events) FROM minutes WHERE session_id=?", sid)[0][0] or 0
     record("F4", "Teacher-student response", "teacher gestures detected from skeleton vs simulated",
            f"{det} / {len(sim.teacher_events)}", "within 20%",
            abs(det - len(sim.teacher_events)) <= 0.2 * max(len(sim.teacher_events), 1))
@@ -173,7 +185,8 @@ def v05():
     acc = sum(conf[a][a] for a in labels) / sum(sum(v.values()) for v in conf.values())
     worst = min(labels, key=lambda a: conf[a][a])
     record("F5", "Temporal actions", "accuracy on 6 classes (noisy, 3-8 fps)", f"{acc:.2f}", ">= 0.90", acc >= 0.90,
-           f"weakest: {worst} {conf[worst][worst]}/60; stretch->hand_raise confusions: {conf['stretch']['hand_raise']}")
+           f"weakest: {worst} {conf[worst][worst]}/60; stretch->hand_raise confusions: {conf['stretch']['hand_raise']}",
+           circular=True)
 
 
 def v05_pipeline():
@@ -246,16 +259,21 @@ def v07():
 # --------------------------------------------------------------------- F8
 def v08():
     rng = np.random.default_rng(8)
+    # Coverage of the ACTUAL per-minute estimator (person-clustered, fragmentation-corrected)
+    # on simulated students with persistent, correlated frames (validate_uncertainty.py).
+    import validate_uncertainty as VU
+    truth = VU.population_truth(rng)
     cover = []
-    for p_true in (0.3, 0.6, 0.85):
-        s_hits = 0
-        for _ in range(500):
-            n = 30
-            lo, hi = f08.wilson_interval(rng.binomial(n, p_true) / n, n)
-            s_hits += lo <= p_true <= hi
-        cover.append(s_hits / 500)
-    record("F8", "Uncertainty", "95% interval coverage (3 true shares)", ", ".join(f"{c:.2f}" for c in cover),
-           "0.92-0.98", all(0.92 <= c <= 0.98 for c in cover))
+    for n, frag in ((8, 1), (15, 2), (30, 4)):
+        hits = 0
+        for _ in range(300):
+            acc = VU.one_minute(rng, n, frag)
+            _, lo, hi, _, _ = acc.cluster_interval()
+            hits += lo <= truth <= hi
+        cover.append(hits / 300)
+    record("F8", "Uncertainty", "95% interval coverage, real estimator (N=8/15/30, id fragmentation 1/2/4)",
+           ", ".join(f"{c:.2f}" for c in cover), "0.92-0.99", all(0.92 <= c <= 0.99 for c in cover),
+           "sampling error only; pose misclassification not included")
     obs = list(rng.normal(0.32, 0.04, 60))
     thr = f08.personal_head_threshold(obs, 0.45, CFG)
     up_pitches = rng.normal(0.32, 0.04, 200)
@@ -340,9 +358,10 @@ def write_report(path: Path, seconds: float):
     lines = ["# Validation report: research features", "",
              f"Generated by `validate_research_features.py` on {time.strftime('%Y-%m-%d')} in {seconds:.0f} s. "
              f"**{passed}/{len(RESULTS)} checks passed.**", "",
-             "All checks use simulated data with a known answer. They show each method behaves as designed under "
-             "controlled conditions. They do not show that the indicators measure engagement in real classrooms; "
-             "that requires approved footage and human observer ratings.", "",
+             "**These are implementation checks on SIMULATED data, not real-world validation.** The simulator shares "
+             "the methods' assumptions, so a pass shows the code does what it was designed to do. Rows marked "
+             "CIRCULAR use data generated from the same signatures the method looks for. No indicator here is a "
+             "measure of attention, engagement or learning. Real-video validation: docs/validation_protocol.md.", "",
              "| Feature | Check | Result | Target | Pass | Notes |", "|---|---|---|---|---|---|"]
     for fid, name, metric, value, target, ok, note in RESULTS:
         lines.append(f"| {fid} {name} | {metric} | {value} | {target} | {'yes' if ok else 'NO'} | {note} |")

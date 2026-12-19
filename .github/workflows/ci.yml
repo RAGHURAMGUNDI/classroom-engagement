@@ -1,0 +1,112 @@
+name: CI
+
+# Syntax, unit, integration and privacy-regression tests on every push and pull request.
+# Everything here uses the SIMULATOR or stand-in ONNX models: no classroom data, and no
+# claim of real-world accuracy. The real-model check is a separate, manual job.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      real_models:
+        description: "Also download the real RTMPose/RTMO models and verify them on Apple Silicon"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: tests (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, python: "3.12" }
+          - { os: ubuntu-24.04, python: "3.13" }
+          - { os: macos-latest, python: "3.12" }  # Apple Silicon (arm64); macos-14 image is retired
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install (pinned)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt onnx==1.23.2
+      - name: Platform
+        run: python -c "import platform, onnxruntime as o; print(platform.platform(), platform.machine(), o.get_available_providers())"
+      - name: Syntax
+        run: python -m compileall -q src dashboard tests deploy *.py
+      - name: Unit + integration + privacy tests
+        run: python -m pytest -q --durations=10
+      - name: Model I/O contract with stand-in ONNX files (real rtmlib + ONNX Runtime code path)
+        run: python verify_pose_backend.py --contract-only --all --repeats 2
+
+  privacy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt onnx==1.23.2
+      - name: No data, media or model files tracked in Git
+        run: |
+          bad=$(git ls-files | grep -Ei '\.(db|sqlite3?|mp4|avi|mov|mkv|jpe?g|png|npy|npz|pkl|onnx|csv)$' || true)
+          if [ -n "$bad" ]; then echo "Tracked data/media files:"; echo "$bad"; exit 1; fi
+      - name: Disclosure audit of a simulated session database
+        run: |
+          python process_video.py --demo --max-minutes 4 --label "CI simulated" || true
+          python audit_privacy.py
+      - name: Offline at the OS level (network namespace, Python guard switched off)
+        run: |
+          PY=$(which python)
+          sudo unshare -n "$PY" deploy/check_offline.py
+          # fresh namespace: only loopback, brought up for localhost tests; no route out
+          sudo unshare -n sh -c "$PY deploy/netns_lo_up.py && PYTHONPATH=src $PY -m pytest -q -p no:cacheprovider tests/test_privacy.py tests/test_disclosure.py"
+          # (tests/test_offline_os.py makes its own namespaces with unshare -rn; it runs in the tests job)
+      - name: Dependency licences
+        run: python audit_licences.py
+
+  simulated-validation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Simulated checks (implementation checks, NOT real-world validation)
+        run: |
+          python validate_uncertainty.py --reps 300
+          python validate_multicamera.py --minutes 1 --seeds 1
+          python validate_research_features.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulated-validation
+          path: |
+            outputs/*.csv
+            docs/validation_report.md
+
+  real-models-apple-silicon:
+    if: github.event_name == 'workflow_dispatch' && inputs.real_models
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Download real checkpoints (the only step that uses the internet)
+        run: python download_models.py --all
+      - name: Verify real inference (shapes, CPU vs CoreML, timing)
+        run: python verify_pose_backend.py --all
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pose-check-macos-arm64
+          path: |
+            outputs/pose_check.json
+            models/CHECKSUMS.json
