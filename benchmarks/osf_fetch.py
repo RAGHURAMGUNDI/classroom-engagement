@@ -18,7 +18,7 @@ import urllib.request
 
 API = "https://api.osf.io/v2"
 VIDEO = re.compile(r"\.(mp4|avi|mov|mkv)$", re.I)
-LEVEL = re.compile(r"(?<![a-z])(low|medium|middle|high)(?![a-z])", re.I)
+LEVEL = re.compile(r"(?<![a-z])(low|medium|middle|mid|high)(?![a-z])", re.I)
 
 
 def get(url):
@@ -62,7 +62,7 @@ def level_of(path):
     if not m:
         return None
     v = m[-1].lower()
-    return "medium" if v == "middle" else v
+    return "medium" if v in ("middle", "mid") else v
 
 
 def main(argv=None):
@@ -71,6 +71,10 @@ def main(argv=None):
     ap.add_argument("--dest", required=True)
     ap.add_argument("--per-level", type=int, default=0, help="videos to download per engagement level; 0 = list only")
     ap.add_argument("--listing", required=True)
+    ap.add_argument("--archives", nargs="*", default=[],
+                    help="regexes of .zip archives to download and unpack (videos are inside archives)")
+    ap.add_argument("--keep-per-level", type=int, default=0,
+                    help="after unpacking, keep this many clips per level, evenly spaced; delete the rest")
     a = ap.parse_args(argv)
 
     info = {"node": a.node, "nodes": {}}
@@ -98,6 +102,29 @@ def main(argv=None):
     for f in files[:60]:
         print(f["size"], f["path"])
 
+    if a.archives:
+        for f in files:
+            if not f["path"].lower().endswith(".zip") or not any(re.search(r, f["path"]) for r in a.archives):
+                continue
+            lvl = level_of(f["path"]) or "unknown"
+            d = os.path.join(a.dest, lvl)
+            os.makedirs(d, exist_ok=True)
+            z = os.path.join(a.dest, "_dl.zip")
+            print("downloading", f["path"], f["size"], flush=True)
+            subprocess.run(["curl", "-sSL", "--retry", "5", "-o", z, f["download"]], check=True)
+            subprocess.run(["unzip", "-q", "-o", z, "-d", d], check=False)
+            os.remove(z)
+        if a.keep_per_level:
+            for lvl in os.listdir(a.dest):
+                vs = sorted(os.path.join(r, n) for r, _, ns in os.walk(os.path.join(a.dest, lvl))
+                            for n in ns if VIDEO.search(n))
+                step = max(1, len(vs) // a.keep_per_level)
+                keep = set(vs[::step][: a.keep_per_level])
+                for v in vs:
+                    if v not in keep:
+                        os.remove(v)
+                print(lvl, "clips unpacked:", len(vs), "kept:", len(keep), flush=True)
+        return
     if a.per_level <= 0:
         return
     for lvl, vs in sorted(by_level.items()):

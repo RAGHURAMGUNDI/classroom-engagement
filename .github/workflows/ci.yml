@@ -520,8 +520,9 @@ jobs:
       - name: OUC-CGE file listing, licence and sample download from OSF
         run: |
           mkdir -p results/ouc && sudo mkdir -p /mnt/ouc && sudo chown $USER /mnt/ouc
-          python benchmarks/osf_fetch.py --node brd2c --dest /mnt/ouc --per-level "${{ inputs.ouc_clips_per_level }}" \
-            --listing results/ouc/osf_listing.json
+          python benchmarks/osf_fetch.py --node brd2c --dest /mnt/ouc --listing results/ouc/osf_listing.json \
+            --archives 'sample\.zip' 'low-3028\(2001' 'mid-2041\(1-500' 'high-2636\(2191' \
+            --keep-per-level "${{ inputs.ouc_clips_per_level }}"
           find /mnt/ouc -type f | head -30; du -sh /mnt/ouc || true
           for f in $(find /mnt/ouc -type f \( -iname "*.mp4" -o -iname "*.avi" -o -iname "*.mov" \) | head -5); do
             echo "$f"; ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate:format=duration -of compact "$f"; done
@@ -531,8 +532,8 @@ jobs:
       - name: Real models on real classroom clips
         if: ${{ inputs.ouc_clips_per_level != '0' }}
         run: |
-          python benchmarks/classroom_video.py --root /mnt/ouc --presets lightweight balanced crowded crowded+tiles \
-            --step 5 --out results/ouc
+          python benchmarks/classroom_video.py --root /mnt/ouc --presets lightweight balanced crowded \
+            --step 10 --out results/ouc
       - name: Aggregate results into the log
         if: always()
         run: |
