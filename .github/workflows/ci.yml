@@ -49,6 +49,18 @@ on:
         description: "OUC-CGE: clips to sample per engagement level (0 = discovery only)"
         type: string
         default: "0"
+      kaggle_benchmark:
+        description: "Kaggle classroom datasets (needs repo secrets KAGGLE_USERNAME and KAGGLE_KEY)"
+        type: boolean
+        default: false
+      kaggle_datasets:
+        description: "Kaggle slugs, space separated (owner/name)"
+        type: string
+        default: "datresearch/classroom-student-image-dataset mustafaxgm/classroom-student-engagement-dataset"
+      kaggle_search_only:
+        description: "Kaggle: only search and print candidate classroom datasets with licences"
+        type: boolean
+        default: false
       publish_models:
         description: "Download the open pose (and VAD) models and attach them to the GitHub release 'models-v1'"
         type: boolean
@@ -534,6 +546,61 @@ jobs:
         run: |
           python benchmarks/classroom_video.py --root /mnt/ouc --presets lightweight balanced crowded \
             --step 10 --out results/ouc
+      - name: Aggregate results into the log
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"
+
+  # ---------------------------------------------------------------- round 8: Kaggle classroom datasets
+  bench-kaggle:
+    if: github.event_name == 'workflow_dispatch' && inputs.kaggle_benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt kaggle
+      - name: Check the Kaggle secrets exist (values are never printed)
+        run: |
+          if [ -z "$KAGGLE_USERNAME" ] || [ -z "$KAGGLE_KEY" ]; then
+            echo "BLOCKER: add repository secrets KAGGLE_USERNAME and KAGGLE_KEY (Settings > Secrets and variables > Actions)"; exit 1; fi
+      - name: Search Kaggle for classroom datasets (names, sizes, licences)
+        run: |
+          mkdir -p results/kaggle
+          for q in "classroom students" "classroom head count" "student behavior detection" "SCUT-HEAD" "classroom detection"; do
+            echo "== $q"; kaggle datasets list -s "$q" --csv | head -20 | tee -a results/kaggle/search.csv; done
+      - name: Download, licence check, layout
+        if: ${{ !inputs.kaggle_search_only }}
+        run: |
+          sudo mkdir -p /mnt/kaggle && sudo chown $USER /mnt/kaggle
+          for slug in ${{ inputs.kaggle_datasets }}; do
+            d=/mnt/kaggle/$(echo $slug | tr '/' '_'); mkdir -p $d/meta
+            kaggle datasets metadata -p $d/meta $slug && python -c "import json,sys; m=json.load(open('$d/meta/dataset-metadata.json')); print('$slug', 'licence:', [l.get('name') for l in m.get('licenses',[])])" | tee -a results/kaggle/licences.txt
+            kaggle datasets download -d $slug -p $d/data --unzip -q || echo "download failed: $slug"
+            echo "$slug: jpg=$(find $d/data -iname '*.jp*g' -o -iname '*.png' | wc -l) txt=$(find $d/data -name '*.txt' | wc -l) xml=$(find $d/data -name '*.xml' | wc -l) csv=$(find $d/data -name '*.csv' | wc -l)" | tee -a results/kaggle/layout.txt
+            find $d/data -maxdepth 3 -type d | head -20
+            find $d/data -name '*.csv' | head -3 | while read f; do echo "--- $f"; head -5 "$f"; done
+            find $d/data -name '*.yaml' | head -2 | while read f; do echo "--- $f"; cat "$f"; done
+          done
+      - name: Download models (official sources)
+        if: ${{ !inputs.kaggle_search_only }}
+        run: python download_models.py --all
+      - name: Real models on each Kaggle dataset
+        if: ${{ !inputs.kaggle_search_only }}
+        run: |
+          for slug in ${{ inputs.kaggle_datasets }}; do
+            name=$(echo $slug | tr '/' '_'); d=/mnt/kaggle/$name/data
+            if find $d -name '*.csv' | xargs -r grep -qil 'count\|people'; then mode="--counts-csv"
+            elif [ $(find $d -name 'JPEGImages' | wc -l) -gt 0 ]; then mode="--label-kind head --exhaustive"
+            else mode=""; fi
+            echo "== $slug mode: $mode"
+            python benchmarks/classroom_images.py --root $d $mode --max-images 600 --dataset-name $name \
+              --presets lightweight balanced crowded --out results/kaggle || echo "run failed: $slug"
+          done
       - name: Aggregate results into the log
         if: always()
         run: |
