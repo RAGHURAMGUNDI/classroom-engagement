@@ -51,13 +51,77 @@ except ImportError:  # optional
 
 # ---------------------------------------------------------------- video input
 
-def _open_one(src):
+class LatestFrameCapture:
+    """Wraps a live capture so read() always returns the NEWEST frame.
+
+    Without this, OpenCV buffers frames from a live camera; when inference is slower
+    than the camera frame rate the app works on frames that get older and older
+    (it "falls behind live"). A background thread keeps reading and keeps only the
+    latest frame. read() waits for a frame newer than the last one returned; if none
+    arrives within stall_s seconds, or the stream ends, it returns (False, None) so the
+    caller's reconnect logic takes over. Frames are kept in memory only, never saved.
+    """
+
+    def __init__(self, cap, stall_s: float = 5.0):
+        import threading
+
+        self._cap, self.stall_s = cap, stall_s
+        self._cond = threading.Condition()
+        self._frame, self._seq, self._given, self._ended = None, 0, 0, False
+        self.skipped = 0                  # frames dropped because processing was slower
+        self._stop = False
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        if cap.isOpened():
+            self._thread.start()
+        else:
+            self._ended = True
+
+    def _loop(self):
+        while not self._stop:
+            ok, fr = self._cap.read()
+            with self._cond:
+                if not ok:
+                    self._ended = True
+                    self._cond.notify_all()
+                    return
+                if self._seq > self._given:
+                    self.skipped += 1
+                self._frame, self._seq = fr, self._seq + 1
+                self._cond.notify_all()
+
+    def isOpened(self):
+        return self._cap.isOpened() and not self._ended
+
+    def read(self):
+        with self._cond:
+            if not self._cond.wait_for(lambda: self._seq > self._given or self._ended, self.stall_s):
+                return False, None                      # stalled: treat as a dropped stream
+            if self._seq <= self._given:                # ended with nothing new
+                return False, None
+            self._given = self._seq
+            return True, self._frame
+
+    def get(self, prop):
+        return self._cap.get(prop)
+
+    def release(self):
+        self._stop = True
+        try:
+            self._cap.release()
+        finally:
+            if self._thread.is_alive():
+                self._thread.join(timeout=2.0)
+
+
+def _open_one(src, latest_frame: bool = True):
     import cv2
 
     if isinstance(src, int) or (isinstance(src, str) and src.isdigit()):
-        return cv2.VideoCapture(int(src)), "webcam"
+        cap = cv2.VideoCapture(int(src))
+        return (LatestFrameCapture(cap) if latest_frame else cap), "webcam"
     if isinstance(src, str) and src.lower().startswith(("rtsp://", "http://", "https://")):
-        return cv2.VideoCapture(src), "stream"
+        cap = cv2.VideoCapture(src)
+        return (LatestFrameCapture(cap) if latest_frame else cap), "stream"
     path = project_path(str(src))
     if not path.exists():
         raise FileNotFoundError(f"Video not found: {path}")
