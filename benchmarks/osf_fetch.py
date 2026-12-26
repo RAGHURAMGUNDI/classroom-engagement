@@ -44,7 +44,9 @@ def walk(url, prefix=""):
         a = it["attributes"]
         path = f"{prefix}/{a['name']}"
         if a["kind"] == "folder":
-            yield from walk(it["relationships"]["files"]["related"]["href"], path)
+            rel = it["relationships"]["files"]
+            href = (rel.get("related") or {}).get("href") or rel["links"]["related"]["href"]
+            yield from walk(href, path)
         else:
             yield {"path": path, "size": a.get("size"), "download": it["links"].get("download")}
 
