@@ -60,6 +60,39 @@ def read_yolo_labels(path: Path, w: int, h: int, classes: Optional[Sequence[int]
     return boxes
 
 
+def read_voc_labels(path: Path, names: Optional[Sequence[str]] = None) -> List[List[float]]:
+    """Pascal VOC XML boxes (e.g. SCUT-HEAD); keep objects whose name is in `names` (default: all)."""
+    import xml.etree.ElementTree as ET
+    if not path.exists():
+        return []
+    boxes = []
+    for o in ET.parse(path).getroot().iter("object"):
+        nm = (o.findtext("name") or "").strip().lower()
+        if names and nm not in names:
+            continue
+        b = o.find("bndbox")
+        if b is None:
+            continue
+        boxes.append([float(b.findtext(k)) for k in ("xmin", "ymin", "xmax", "ymax")])
+    return boxes
+
+
+def head_anchor(k: np.ndarray, s: np.ndarray, conf: float = 0.3) -> Optional[List[float]]:
+    """Centre of the confident face points (nose, eyes, ears): for HEAD-box datasets."""
+    m = s[:5] >= conf
+    if not m.any():
+        return None
+    return [float(k[:5][m, 0].mean()), float(k[:5][m, 1].mean())]
+
+
+def expand(boxes: List[List[float]], f: float) -> List[List[float]]:
+    out = []
+    for x0, y0, x1, y1 in boxes:
+        dx, dy = (x1 - x0) * f / 2, (y1 - y0) * f / 2
+        out.append([x0 - dx, y0 - dy, x1 + dx, y1 + dy])
+    return out
+
+
 def merge_duplicates(boxes: List[List[float]], thr: float = 0.85) -> List[List[float]]:
     """Behaviour datasets sometimes give one student two labels (e.g. 'reading' and 'bow head')
     with near-identical boxes; count that student once."""
@@ -139,6 +172,53 @@ def summarise(per_image: List[Dict], exhaustive: bool) -> Dict:
     return out
 
 
+def read_count_csvs(root: Path) -> Dict[str, float]:
+    """labels.csv files with an image name column and a people-count column (any header names that say
+    'file/image/name' and 'count/people/num'); rows with missing counts are skipped. Keys: image file name."""
+    import csv
+    out: Dict[str, float] = {}
+    for f in sorted(root.rglob("*.csv")):
+        with open(f, newline="", encoding="utf-8", errors="replace") as fh:
+            rows = list(csv.reader(fh))
+        if len(rows) < 2:
+            continue
+        head = [h.strip().lower() for h in rows[0]]
+        name_c = next((i for i, h in enumerate(head) if any(k in h for k in ("file", "image", "name", "img"))), 0)
+        cnt_c = next((i for i, h in enumerate(head) if any(k in h for k in ("count", "people", "num", "person",
+                                                                                  "student"))), None)
+        if cnt_c is None:
+            continue
+        for r in rows[1:]:
+            if len(r) <= max(name_c, cnt_c):
+                continue
+            try:
+                c = float(r[cnt_c])
+            except ValueError:
+                continue                                    # NULL / empty
+            out[Path(r[name_c].strip()).name] = c
+    return out
+
+
+def summarise_counts(pairs: List[tuple]) -> Dict:
+    """pairs = [(detected, labelled)] per image."""
+    if not pairs:
+        return {"images": 0}
+    d, g = np.array(pairs, float).T
+    err = d - g
+    out = {"images": int(d.size), "mean_labelled": round(float(g.mean()), 2), "mean_detected": round(float(d.mean()), 2),
+           "count_mae": round(float(np.abs(err).mean()), 3), "count_bias": round(float(err.mean()), 3),
+           "within_1": round(float((np.abs(err) <= 1).mean()), 3),
+           "within_10pct": round(float((np.abs(err) <= np.maximum(1, 0.1 * g)).mean()), 3)}
+    bins = {}
+    for name, lo, hi in (("1-10", 1, 10), ("11-30", 11, 30), ("31+", 31, 1e9), ("0", 0, 0)):
+        m = (g >= lo) & (g <= hi)
+        if m.any():
+            bins[name] = {"images": int(m.sum()), "count_mae": round(float(np.abs(err[m]).mean()), 3),
+                          "count_bias": round(float(err[m].mean()), 3)}
+    out["by_labelled_count"] = bins
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", required=True, help="dataset folder with images/ and labels/")
@@ -150,6 +230,11 @@ def main(argv=None):
     ap.add_argument("--dataset-name", default="classroom_images")
     ap.add_argument("--out", default="results/classroom_images")
     ap.add_argument("--per-image", action="store_true", help="also write per-image counts (no pixels)")
+    ap.add_argument("--label-kind", choices=["body", "head"], default="body",
+                    help="body: boxes cover the visible student; head: boxes cover only heads (anchor = face points,"
+                         " box enlarged by 50%%)")
+    ap.add_argument("--counts-csv", action="store_true",
+                    help="labels are per-image people COUNTS in labels.csv files, not boxes")
     a = ap.parse_args(argv)
 
     import cv2
@@ -159,7 +244,11 @@ def main(argv=None):
     root = Path(a.root)
     imgs = sorted(p for ext in ("jpg", "jpeg", "png") for p in map(Path, glob.glob(str(root / "**" / f"*.{ext}"),
                                                                                 recursive=True)))
-    imgs = [p for p in imgs if "images" in p.parts]
+    counts = read_count_csvs(root) if a.counts_csv else {}
+    if a.counts_csv:
+        imgs = [p for p in imgs if p.name in counts]
+    else:
+        imgs = [p for p in imgs if "images" in p.parts or "JPEGImages" in p.parts]
     if a.max_images:
         imgs = imgs[: a.max_images]
     if not imgs:
@@ -177,20 +266,38 @@ def main(argv=None):
             if img is None:
                 continue
             h, w = img.shape[:2]
+            if a.counts_csv:
+                t0 = time.perf_counter()
+                k, s = pose(img, tiles=tiles)
+                lat = (time.perf_counter() - t0) * 1000
+                n = sum(1 for kk, ss in zip(k, s) if anchor(kk, ss) is not None)
+                rows.append({"det": n, "gt": counts[p.name], "latency_ms": round(lat, 1)})
+                continue
             parts = list(p.parts)
-            parts[len(parts) - 1 - parts[::-1].index("images")] = "labels"
-            lab = Path(*parts).with_suffix(".txt")
-            gts = merge_duplicates(read_yolo_labels(lab, w, h, a.classes))
+            if "JPEGImages" in parts:                                   # Pascal VOC layout
+                parts[len(parts) - 1 - parts[::-1].index("JPEGImages")] = "Annotations"
+                gts = read_voc_labels(Path(*parts).with_suffix(".xml"))
+            else:
+                parts[len(parts) - 1 - parts[::-1].index("images")] = "labels"
+                lab = Path(*parts).with_suffix(".txt")
+                gts = merge_duplicates(read_yolo_labels(lab, w, h, a.classes))
+                if not lab.exists() and Path(*parts).with_suffix(".xml").exists():
+                    gts = read_voc_labels(Path(*parts).with_suffix(".xml"))
             t0 = time.perf_counter()
             k, s = pose(img, tiles=tiles)
             lat = (time.perf_counter() - t0) * 1000
-            anchors = [an for an in (anchor(kk, ss) for kk, ss in zip(k, s)) if an is not None]
-            r = evaluate_image(anchors, gts)
+            fn = head_anchor if a.label_kind == "head" else anchor
+            anchors = [an for an in (fn(kk, ss) for kk, ss in zip(k, s)) if an is not None]
+            r = evaluate_image(anchors, expand(gts, 0.5) if a.label_kind == "head" else gts)
             r["latency_ms"] = round(lat, 1)
             if a.per_image:
                 r["image"] = p.name
             rows.append(r)
-        result["presets"][preset] = summarise(rows, a.exhaustive)
+        if a.counts_csv:
+            result["presets"][preset] = summarise_counts([(r["det"], r["gt"]) for r in rows])
+            result["presets"][preset]["latency_ms_median"] = round(float(np.median([r["latency_ms"] for r in rows])), 1)
+        else:
+            result["presets"][preset] = summarise(rows, a.exhaustive)
         print(preset, json.dumps(result["presets"][preset]), flush=True)
         if a.per_image:
             dump(rows, out / f"per_image_{preset.replace('+', '_')}.json")
