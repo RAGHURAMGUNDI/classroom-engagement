@@ -81,6 +81,14 @@ Position accuracy was not scored, because the ground-truth grid format is not do
 
 ---
 
+### OUC-CGE real classroom video (added Dec 2026)
+
+- Link: https://osf.io/brd2c/ (Ocean University of China). Licence: CC BY 4.0.
+- Used: 90 clips (30 per engagement level), every 10th frame. No per-student labels, so no accuracy; see
+  `docs/REAL_CLASSROOM_OUC_CGE.md`.
+
+---
+
 ## 2. Datasets checked but not used
 
 | Dataset | Link | Why not used |
@@ -88,7 +96,6 @@ Position accuracy was not scored, because the ground-truth grid format is not do
 | Harvard dbCI (classroom interactions) | https://vision.seas.harvard.edu/interactions/ | Not downloadable. Analysis only on Harvard's servers, after human-subjects ethics training and IRB approval. |
 | Brazilian multicamera classroom dataset | https://www.mdpi.com/1424-8220/26/20/6608 | The paper says the data is not publicly available, for student privacy. |
 | SCB-Dataset (student classroom behaviour) | https://github.com/Whiffe/SCB-dataset | No open licence ("all rights reserved"), and mostly school children. |
-| OUC-CGE (classroom group engagement) | https://doi.org/10.17605/OSF.IO/BRD2C | Public (CC BY 4.0), but its only labels are group engagement levels: no person boxes or counts, so detection and counting cannot be scored. |
 | MEVA | https://mevadata.org/ | Open (CC BY 4.0), but 516 GB. It needs a curated indoor subset first, so it is still **pending**. |
 | STBD-08 (student/teacher behaviour, 4,432 classroom images, every student labelled with a behaviour) | https://github.com/Whiffe/SCB-dataset (section 8.1) | Best fit for counting students, but only on Baidu Netdisk and with no licence statement. **Permission requested** (see `docs/classroom_data_requests.md`). |
 | SAV (student action video, 758 classrooms, student boxes) | https://github.com/Ritatanz/SAV | Clips are given as web video links, not files; using them needs the authors' agreement and the video owners' terms. **Permission requested.** |
