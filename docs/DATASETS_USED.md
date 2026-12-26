@@ -90,6 +90,14 @@ Position accuracy was not scored, because the ground-truth grid format is not do
 | SCB-Dataset (student classroom behaviour) | https://github.com/Whiffe/SCB-dataset | No open licence ("all rights reserved"), and mostly school children. |
 | OUC-CGE (classroom group engagement) | https://doi.org/10.17605/OSF.IO/BRD2C | Public (CC BY 4.0), but its only labels are group engagement levels: no person boxes or counts, so detection and counting cannot be scored. |
 | MEVA | https://mevadata.org/ | Open (CC BY 4.0), but 516 GB. It needs a curated indoor subset first, so it is still **pending**. |
+| STBD-08 (student/teacher behaviour, 4,432 classroom images, every student labelled with a behaviour) | https://github.com/Whiffe/SCB-dataset (section 8.1) | Best fit for counting students, but only on Baidu Netdisk and with no licence statement. **Permission requested** (see `docs/classroom_data_requests.md`). |
+| SAV (student action video, 758 classrooms, student boxes) | https://github.com/Ritatanz/SAV | Clips are given as web video links, not files; using them needs the authors' agreement and the video owners' terms. **Permission requested.** |
+| SCB-Dataset (HuggingFace copy) | https://huggingface.co/datasets/wintonYF/SCB-Dataset | Downloadable, but the authors say academic non-commercial use only and "no use without authorization". Not used until they reply. |
+| Roboflow Universe classroom sets (e.g. "students", "HeadCount_Classroom") | https://universe.roboflow.com/saraca/students-4cpox | Several are CC BY 4.0, but downloads need a (free) Roboflow account, and label quality is unknown. Usable once a team member downloads one. |
+| CLASD (classroom active speaker, all students tracked) | https://arxiv.org/abs/2612.11818 | Paper from Dec 2026; no public release found yet. |
+
+The benchmark for any of these, once allowed, is ready: `benchmarks/classroom_images.py` (YOLO-format images and labels;
+reports student recall by size, and precision only when every student is labelled).
 
 ---
 
