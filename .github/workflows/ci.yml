@@ -41,6 +41,14 @@ on:
         description: "Only the EPFL indoor benchmark + live RTSP replay"
         type: boolean
         default: false
+      ouc_benchmark:
+        description: "OUC-CGE real classroom videos (CC BY 4.0, OSF brd2c): run the models, no ground-truth boxes"
+        type: boolean
+        default: false
+      ouc_clips_per_level:
+        description: "OUC-CGE: clips to sample per engagement level (0 = discovery only)"
+        type: string
+        default: "0"
       publish_models:
         description: "Download the open pose (and VAD) models and attach them to the GitHub release 'models-v1'"
         type: boolean
@@ -497,3 +505,35 @@ jobs:
         if: always()
         run: |
           echo "AGG_BEGIN"; tar czf - --exclude='*.png' results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"
+
+  # ---------------------------------------------------------------- round 8: real classroom video (OUC-CGE)
+  bench-ouc:
+    if: github.event_name == 'workflow_dispatch' && inputs.ouc_benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: OUC-CGE file listing, licence and sample download from OSF
+        run: |
+          mkdir -p results/ouc && sudo mkdir -p /mnt/ouc && sudo chown $USER /mnt/ouc
+          python benchmarks/osf_fetch.py --node brd2c --dest /mnt/ouc --per-level "${{ inputs.ouc_clips_per_level }}" \
+            --listing results/ouc/osf_listing.json
+          find /mnt/ouc -type f | head -30; du -sh /mnt/ouc || true
+          for f in $(find /mnt/ouc -type f \( -iname "*.mp4" -o -iname "*.avi" -o -iname "*.mov" \) | head -5); do
+            echo "$f"; ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate:format=duration -of compact "$f"; done
+      - name: Download models (official sources)
+        if: ${{ inputs.ouc_clips_per_level != '0' }}
+        run: python download_models.py --all
+      - name: Real models on real classroom clips
+        if: ${{ inputs.ouc_clips_per_level != '0' }}
+        run: |
+          python benchmarks/classroom_video.py --root /mnt/ouc --presets lightweight balanced crowded crowded+tiles \
+            --step 5 --out results/ouc
+      - name: Aggregate results into the log
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"
