@@ -15,6 +15,16 @@ It does not measure attention, engagement or learning.
 - [ ] Machine: one laptop (CPU is enough for 2 cameras at 2 fps with the lightweight preset) or a C-MInDS GPU node.
 - [ ] Calibrate each camera once with `calibrate_camera.py` and save the seat map.
 - [ ] Dry run in the empty room with 3-5 volunteers (`docs/multicamera_test_plan.md`, scripts S1-S4).
+- [ ] Day before each session, on the class laptop with the cameras plugged in: `./run_class.sh --check-only`
+      (add `--camera ...` if not using `config.yaml`). Every line must read OK before the lecture.
+
+## 1b. On the day
+
+1. Start 10 minutes before the lecture: `./run_class.sh --label "Week N"` (same camera options as the check).
+2. If a line shows `[FAIL]`, follow the printed fix and run the same command again; nothing is recorded until all
+   checks pass.
+3. Leave the laptop running; the dashboard is at http://127.0.0.1:8501 on that laptop only.
+4. At the end press Ctrl+C once: the session is saved. Note the session number it prints on the observer sheet.
 
 ## 2. Sessions
 
