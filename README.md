@@ -89,6 +89,35 @@ chmod +x setup_mac.sh run_dashboard.sh
 The script creates a private Python environment (`.venv`), installs the packages, downloads the pose model
 (the only step that needs internet) and runs the tests.
 
+## Quick start: a live class in one command
+
+After the one-time setup below, on the class laptop:
+
+```bash
+cd classroom-engagement
+./run_class.sh --check-only --camera 0     # 1. day before: checks only, starts nothing
+./run_class.sh --camera 0 --label "Week 1" # 2. in class: checks again, then starts
+```
+
+`run_class` checks, in order: Python version, `config.yaml`, the pose model files for the chosen preset,
+free disk space for the database, and every camera (it reads one frame into memory to get its size and drops
+it). Each problem is printed as `[FAIL]` with what to do, and nothing starts until all checks pass. Then it starts
+the session and the dashboard at <http://127.0.0.1:8501> (this computer only). **Ctrl+C ends the class**; the
+data so far is saved. A second Ctrl+C closes the dashboard.
+
+| Situation | Command |
+|---|---|
+| Built-in webcam | `./run_class.sh --camera 0` |
+| Two cameras (fused) | `./run_class.sh --camera 0 --camera 1` (first = front camera) |
+| Approved classroom IP camera | add its LAN address to `privacy.approved_camera_hosts`, then `./run_class.sh --camera rtsp://192.168.1.50/stream` |
+| Cameras and calibration from `config.yaml` | `./run_class.sh` (no `--camera`) |
+| Fixed length | `--minutes 55` |
+| Without dashboard | `--no-dashboard` |
+
+`--camera` replaces the cameras in `config.yaml`, including their calibration; for calibrated 2-3 camera setups
+list them in `config.yaml` and run without `--camera`. After `pip install -e .` (done by `setup_mac.sh`) the same
+command is also available as `run-class`. All options: `./run_class.sh --help`.
+
 ## Using it
 
 Every new Terminal window: `cd classroom-engagement && source .venv/bin/activate`
@@ -150,6 +179,7 @@ SQLite (outputs/classroom.db)  ──►  local dashboard (127.0.0.1)
 |---|---|
 | `src/ceapp/` | All the logic (pose, features, tracking, aggregation, storage, privacy) |
 | `dashboard/app.py` | Local dashboard |
+| `run_class.py` / `run_class.sh` | One-command live class: checks cameras, config, models, then starts |
 | `process_video.py` | Analyse a video, webcam or stream; `--demo` for simulated data |
 | `check_setup.py` | Stage-1 check on a single image |
 | `download_models.py` | One-time model download |
@@ -182,8 +212,8 @@ Speed on your Mac is not known yet. Measure it with a sample video and check the
 - Thresholds in `config.yaml` are starting guesses. They depend on camera height and angle and must be calibrated.
 - "Head oriented to the front camera" assumes the camera sits near the board.
 - Multi-camera fusion depends on calibration quality: use 6+ floor points and check `calibration_report()`.
-- Live camera streams are not yet reconnected automatically after a drop, and time-offset correction applies to
-  recorded files only (see the roadmap).
+- Live cameras that drop are re-opened automatically (backoff 1-10 s, session stops after
+  `source.reconnect_timeout_s`). Time-offset correction between cameras applies to recorded files only (see the roadmap).
 - Model weights carry training-data terms, some non-commercial ([docs/licences.md](docs/licences.md)).
 - OpenPose was not used: its licence is non-commercial only and its Caffe build often fails on new CUDA versions.
 
