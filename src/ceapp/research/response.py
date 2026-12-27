@@ -129,7 +129,7 @@ class ResponseMapper:
         r = cfg.get("response", {})
         self.pre, self.post, self.lag = r.get("pre_s", 10), r.get("post_s", 20), r.get("lag_s", 2)
         self.n_null = r.get("n_null", 200)
-        self.min_events = r.get("min_events", 3)
+        self.min_events = r.get("min_events", 8)
         self.rng = np.random.default_rng(seed)
         self.t: List[float] = []
         self.series: Dict[str, List[float]] = {k: [] for k in INDICATORS}
@@ -140,6 +140,11 @@ class ResponseMapper:
         for k in INDICATORS:
             v = class_values.get(k)
             self.series[k].append(np.nan if v is None else float(v))
+
+    def mask(self, hide) -> None:
+        """Blank the class series at times where hide(t) is true (suppressed minutes)."""
+        for k in self.series:
+            self.series[k] = [np.nan if hide(t) else v for t, v in zip(self.t, self.series[k])]
 
     def add_event(self, t: float, kind: str):
         self.events.append((t, kind))
@@ -160,12 +165,17 @@ class ResponseMapper:
                 mean_d = float(np.mean(deltas))
                 boots = [np.mean(self.rng.choice(deltas, len(deltas))) for _ in range(500)]
                 lo, hi = np.percentile(boots, [2.5, 97.5])
-                # Null: same number of random times within the session
+                # Null: the same event pattern circularly shifted by a random offset.
+                # This keeps the spacing of events and the autocorrelation of the
+                # series (independent uniform times would ignore both).
                 lo_t, hi_t = times[0] + self.pre, times[-1] - self.post
                 null = []
                 if hi_t > lo_t:
+                    span = hi_t - lo_t
+                    evs = np.asarray(ev, float)
                     for _ in range(self.n_null):
-                        rt = self.rng.uniform(lo_t, hi_t, len(deltas))
+                        off = self.rng.uniform(self.pre + self.post, max(span - self.pre - self.post, self.pre + self.post + 1))
+                        rt = lo_t + np.mod(evs - lo_t + off, span)
                         nd = [d for d in (event_locked_delta(times, vals, x, self.pre, self.post, self.lag)
                                           for x in rt) if d is not None]
                         if nd:

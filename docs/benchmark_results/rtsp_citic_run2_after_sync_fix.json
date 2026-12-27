@@ -1,0 +1,992 @@
+{
+ "hardware": {
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "python": "3.12.16",
+  "machine": "x86_64",
+  "logical_cpus": 4,
+  "ram_gb": 16.8,
+  "cpu_model": "AMD EPYC 9V45 96-Core Processor",
+  "gpu": "none (no nvidia-smi)",
+  "onnxruntime_version": "1.29.0",
+  "rtmlib_version": "?",
+  "cv2_version": "5.0.0",
+  "numpy_version": "2.5.3",
+  "onnxruntime_providers": [
+   "AzureExecutionProvider",
+   "CPUExecutionProvider"
+  ]
+ },
+ "footage": "CITIC-MTMC capture 1: 5 real indoor CCTV cameras (Dahua, AXIS, ieGeek), 25 fps.",
+ "source_fps": 25.0,
+ "source_resolution": [
+  [
+   1280,
+   720
+  ],
+  [
+   720,
+   576
+  ],
+  [
+   1920,
+   1080
+  ],
+  [
+   1920,
+   1080
+  ],
+  [
+   1280,
+   720
+  ]
+ ],
+ "target_fps": 2,
+ "seconds_per_run": 60.0,
+ "runs": [
+  {
+   "kind": "scaling",
+   "preset": "lightweight",
+   "cameras": 1,
+   "process_fps_target": 2,
+   "note": "",
+   "error": null,
+   "analysed_fps_total": 1.92,
+   "analysed_fps_per_camera": 1.92,
+   "latency_ms_mean": 119.2,
+   "latency_ms_p95": 179.8,
+   "read_rate_fps": 25.46,
+   "lag_end_s": -1.1,
+   "camera_dropout_s": 0,
+   "people_mean": 0.3,
+   "frames_missing_per_camera": [
+    0
+   ],
+   "frames_repeated_per_camera": [
+    9
+   ],
+   "longest_repeat_run_per_camera": [
+    1
+   ],
+   "res_n_samples": 123,
+   "res_proc_cpu_pct_mean": 51.9,
+   "res_proc_cpu_pct_max": 85.0,
+   "res_sys_cpu_pct_mean": 51.9,
+   "res_sys_cpu_pct_max": 61.0,
+   "res_rss_mb_mean": 300.2,
+   "res_rss_mb_max": 301.8,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "lightweight",
+   "cameras": 2,
+   "process_fps_target": 2,
+   "note": "",
+   "error": null,
+   "analysed_fps_total": 1.92,
+   "analysed_fps_per_camera": 1.92,
+   "latency_ms_mean": 91.8,
+   "latency_ms_p95": 300.0,
+   "read_rate_fps": 25.48,
+   "lag_end_s": -1.2,
+   "camera_dropout_s": 0,
+   "people_mean": 0.3,
+   "frames_missing_per_camera": [
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    7,
+    33
+   ],
+   "longest_repeat_run_per_camera": [
+    1,
+    1
+   ],
+   "res_n_samples": 129,
+   "res_proc_cpu_pct_mean": 44.0,
+   "res_proc_cpu_pct_max": 154.4,
+   "res_sys_cpu_pct_mean": 49.4,
+   "res_sys_cpu_pct_max": 74.7,
+   "res_rss_mb_mean": 301.8,
+   "res_rss_mb_max": 322.3,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "lightweight",
+   "cameras": 3,
+   "process_fps_target": 2,
+   "note": "",
+   "error": null,
+   "analysed_fps_total": 1.75,
+   "analysed_fps_per_camera": 1.75,
+   "latency_ms_mean": 225.1,
+   "latency_ms_p95": 495.2,
+   "read_rate_fps": 25.5,
+   "lag_end_s": -1.2,
+   "camera_dropout_s": 0,
+   "people_mean": 1.6,
+   "frames_missing_per_camera": [
+    0,
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    14,
+    0,
+    25
+   ],
+   "longest_repeat_run_per_camera": [
+    1,
+    0,
+    4
+   ],
+   "res_n_samples": 132,
+   "res_proc_cpu_pct_mean": 92.3,
+   "res_proc_cpu_pct_max": 204.9,
+   "res_sys_cpu_pct_mean": 62.4,
+   "res_sys_cpu_pct_max": 89.9,
+   "res_rss_mb_mean": 385.0,
+   "res_rss_mb_max": 404.7,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "lightweight",
+   "cameras": 4,
+   "process_fps_target": 2,
+   "note": "",
+   "error": null,
+   "analysed_fps_total": 1.91,
+   "analysed_fps_per_camera": 1.91,
+   "latency_ms_mean": 184.7,
+   "latency_ms_p95": 274.5,
+   "read_rate_fps": 25.54,
+   "lag_end_s": -1.3,
+   "camera_dropout_s": 0,
+   "people_mean": 1.7,
+   "frames_missing_per_camera": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    24,
+    94,
+    5,
+    1
+   ],
+   "longest_repeat_run_per_camera": [
+    1,
+    2,
+    1,
+    1
+   ],
+   "res_n_samples": 137,
+   "res_proc_cpu_pct_mean": 95.4,
+   "res_proc_cpu_pct_max": 188.0,
+   "res_sys_cpu_pct_mean": 64.0,
+   "res_sys_cpu_pct_max": 89.9,
+   "res_rss_mb_mean": 414.2,
+   "res_rss_mb_max": 443.4,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "lightweight",
+   "cameras": 6,
+   "process_fps_target": 2,
+   "note": "cameras 6-6 repeat the real streams (load test)",
+   "error": null,
+   "analysed_fps_total": 1.49,
+   "analysed_fps_per_camera": 1.49,
+   "latency_ms_mean": 454.2,
+   "latency_ms_p95": 1026.9,
+   "read_rate_fps": 18.43,
+   "lag_end_s": 15.8,
+   "camera_dropout_s": 0,
+   "people_mean": 2.4,
+   "frames_missing_per_camera": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    18,
+    33,
+    4,
+    1,
+    47,
+    18
+   ],
+   "longest_repeat_run_per_camera": [
+    1,
+    2,
+    1,
+    1,
+    2,
+    1
+   ],
+   "res_n_samples": 144,
+   "res_proc_cpu_pct_mean": 133.3,
+   "res_proc_cpu_pct_max": 205.4,
+   "res_sys_cpu_pct_mean": 73.0,
+   "res_sys_cpu_pct_max": 91.9,
+   "res_rss_mb_mean": 453.1,
+   "res_rss_mb_max": 498.3,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "lightweight",
+   "cameras": 8,
+   "process_fps_target": 2,
+   "note": "cameras 6-8 repeat the real streams (load test)",
+   "error": null,
+   "analysed_fps_total": 1.87,
+   "analysed_fps_per_camera": 1.87,
+   "latency_ms_mean": 356.6,
+   "latency_ms_p95": 461.7,
+   "read_rate_fps": 22.59,
+   "lag_end_s": 5.8,
+   "camera_dropout_s": 1.0,
+   "people_mean": 3.1,
+   "frames_missing_per_camera": [
+    25,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    0,
+    54,
+    17,
+    17,
+    34,
+    0,
+    54,
+    2
+   ],
+   "longest_repeat_run_per_camera": [
+    0,
+    3,
+    2,
+    3,
+    2,
+    0,
+    3,
+    1
+   ],
+   "res_n_samples": 152,
+   "res_proc_cpu_pct_mean": 143.1,
+   "res_proc_cpu_pct_max": 207.3,
+   "res_sys_cpu_pct_mean": 75.8,
+   "res_sys_cpu_pct_max": 94.9,
+   "res_rss_mb_mean": 511.0,
+   "res_rss_mb_max": 600.8,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "max_rate",
+   "preset": "lightweight",
+   "cameras": 1,
+   "process_fps_target": 25.0,
+   "note": "app asked to analyse every frame",
+   "error": null,
+   "analysed_fps_total": 5.05,
+   "analysed_fps_per_camera": 5.05,
+   "latency_ms_mean": 44.9,
+   "latency_ms_p95": 133.6,
+   "read_rate_fps": 25.47,
+   "lag_end_s": -1.1,
+   "camera_dropout_s": 0,
+   "people_mean": 0.2,
+   "frames_missing_per_camera": [
+    0
+   ],
+   "frames_repeated_per_camera": [
+    0
+   ],
+   "longest_repeat_run_per_camera": [
+    0
+   ],
+   "res_n_samples": 123,
+   "res_proc_cpu_pct_mean": 62.2,
+   "res_proc_cpu_pct_max": 181.2,
+   "res_sys_cpu_pct_mean": 51.8,
+   "res_sys_cpu_pct_max": 84.8,
+   "res_rss_mb_mean": 296.0,
+   "res_rss_mb_max": 308.6,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "balanced",
+   "cameras": 1,
+   "process_fps_target": 2,
+   "note": "",
+   "error": null,
+   "analysed_fps_total": 1.54,
+   "analysed_fps_per_camera": 1.54,
+   "latency_ms_mean": 420.6,
+   "latency_ms_p95": 1170.6,
+   "read_rate_fps": 25.46,
+   "lag_end_s": -1.1,
+   "camera_dropout_s": 0,
+   "people_mean": 0.3,
+   "frames_missing_per_camera": [
+    0
+   ],
+   "frames_repeated_per_camera": [
+    2
+   ],
+   "longest_repeat_run_per_camera": [
+    1
+   ],
+   "res_n_samples": 125,
+   "res_proc_cpu_pct_mean": 120.6,
+   "res_proc_cpu_pct_max": 191.2,
+   "res_sys_cpu_pct_mean": 68.2,
+   "res_sys_cpu_pct_max": 86.8,
+   "res_rss_mb_mean": 550.0,
+   "res_rss_mb_max": 556.1,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "balanced",
+   "cameras": 2,
+   "process_fps_target": 2,
+   "note": "",
+   "error": null,
+   "analysed_fps_total": 0.98,
+   "analysed_fps_per_camera": 0.98,
+   "latency_ms_mean": 548.4,
+   "latency_ms_p95": 654.4,
+   "read_rate_fps": 25.48,
+   "lag_end_s": -1.2,
+   "camera_dropout_s": 0,
+   "people_mean": 0.2,
+   "frames_missing_per_camera": [
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    3,
+    115
+   ],
+   "longest_repeat_run_per_camera": [
+    1,
+    3
+   ],
+   "res_n_samples": 129,
+   "res_proc_cpu_pct_mean": 97.3,
+   "res_proc_cpu_pct_max": 183.2,
+   "res_sys_cpu_pct_mean": 62.7,
+   "res_sys_cpu_pct_max": 88.8,
+   "res_rss_mb_mean": 550.1,
+   "res_rss_mb_max": 560.0,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "balanced",
+   "cameras": 3,
+   "process_fps_target": 2,
+   "note": "",
+   "error": null,
+   "analysed_fps_total": 0.98,
+   "analysed_fps_per_camera": 0.98,
+   "latency_ms_mean": 865.0,
+   "latency_ms_p95": 1045.1,
+   "read_rate_fps": 25.5,
+   "lag_end_s": -1.2,
+   "camera_dropout_s": 0,
+   "people_mean": 1.5,
+   "frames_missing_per_camera": [
+    0,
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    0,
+    59,
+    8
+   ],
+   "longest_repeat_run_per_camera": [
+    0,
+    3,
+    1
+   ],
+   "res_n_samples": 132,
+   "res_proc_cpu_pct_mean": 156.3,
+   "res_proc_cpu_pct_max": 198.8,
+   "res_sys_cpu_pct_mean": 77.8,
+   "res_sys_cpu_pct_max": 91.3,
+   "res_rss_mb_mean": 586.8,
+   "res_rss_mb_max": 609.1,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "balanced",
+   "cameras": 4,
+   "process_fps_target": 2,
+   "note": "",
+   "error": null,
+   "analysed_fps_total": 0.8,
+   "analysed_fps_per_camera": 0.8,
+   "latency_ms_mean": 1116.6,
+   "latency_ms_p95": 1304.0,
+   "read_rate_fps": 2.05,
+   "lag_end_s": 55.2,
+   "camera_dropout_s": 6.7,
+   "people_mean": 1.6,
+   "frames_missing_per_camera": [
+    54,
+    47,
+    11,
+    5
+   ],
+   "frames_repeated_per_camera": [
+    0,
+    1,
+    4,
+    5
+   ],
+   "longest_repeat_run_per_camera": [
+    0,
+    1,
+    1,
+    2
+   ],
+   "res_n_samples": 135,
+   "res_proc_cpu_pct_mean": 145.8,
+   "res_proc_cpu_pct_max": 205.1,
+   "res_sys_cpu_pct_mean": 76.0,
+   "res_sys_cpu_pct_max": 94.5,
+   "res_rss_mb_mean": 618.8,
+   "res_rss_mb_max": 659.1,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "balanced",
+   "cameras": 6,
+   "process_fps_target": 2,
+   "note": "cameras 6-6 repeat the real streams (load test)",
+   "error": null,
+   "analysed_fps_total": 0.59,
+   "analysed_fps_per_camera": 0.59,
+   "latency_ms_mean": 1691.4,
+   "latency_ms_p95": 1979.3,
+   "read_rate_fps": 0.6,
+   "lag_end_s": 59.8,
+   "camera_dropout_s": 0,
+   "people_mean": 3.0,
+   "frames_missing_per_camera": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    0,
+    2,
+    0,
+    0,
+    2,
+    1
+   ],
+   "longest_repeat_run_per_camera": [
+    0,
+    1,
+    0,
+    0,
+    1,
+    1
+   ],
+   "res_n_samples": 147,
+   "res_proc_cpu_pct_mean": 152.3,
+   "res_proc_cpu_pct_max": 198.8,
+   "res_sys_cpu_pct_mean": 77.1,
+   "res_sys_cpu_pct_max": 91.4,
+   "res_rss_mb_mean": 630.4,
+   "res_rss_mb_max": 676.4,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "balanced",
+   "cameras": 8,
+   "process_fps_target": 2,
+   "note": "cameras 6-8 repeat the real streams (load test)",
+   "error": null,
+   "analysed_fps_total": 0.44,
+   "analysed_fps_per_camera": 0.44,
+   "latency_ms_mean": 2243.0,
+   "latency_ms_p95": 2540.0,
+   "read_rate_fps": 0.46,
+   "lag_end_s": 59.9,
+   "camera_dropout_s": 0,
+   "people_mean": 2.7,
+   "frames_missing_per_camera": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    0,
+    0,
+    1,
+    0,
+    1,
+    1,
+    0,
+    1
+   ],
+   "longest_repeat_run_per_camera": [
+    0,
+    0,
+    1,
+    0,
+    1,
+    1,
+    0,
+    1
+   ],
+   "res_n_samples": 154,
+   "res_proc_cpu_pct_mean": 144.8,
+   "res_proc_cpu_pct_max": 203.2,
+   "res_sys_cpu_pct_mean": 74.7,
+   "res_sys_cpu_pct_max": 90.9,
+   "res_rss_mb_mean": 678.7,
+   "res_rss_mb_max": 760.6,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "max_rate",
+   "preset": "balanced",
+   "cameras": 1,
+   "process_fps_target": 25.0,
+   "note": "app asked to analyse every frame",
+   "error": null,
+   "analysed_fps_total": 2.75,
+   "analysed_fps_per_camera": 2.75,
+   "latency_ms_mean": 270.0,
+   "latency_ms_p95": 337.6,
+   "read_rate_fps": 25.47,
+   "lag_end_s": -1.1,
+   "camera_dropout_s": 0,
+   "people_mean": 0.1,
+   "frames_missing_per_camera": [
+    0
+   ],
+   "frames_repeated_per_camera": [
+    5
+   ],
+   "longest_repeat_run_per_camera": [
+    1
+   ],
+   "res_n_samples": 124,
+   "res_proc_cpu_pct_mean": 135.8,
+   "res_proc_cpu_pct_max": 185.2,
+   "res_sys_cpu_pct_mean": 72.0,
+   "res_sys_cpu_pct_max": 85.8,
+   "res_rss_mb_mean": 541.3,
+   "res_rss_mb_max": 546.4,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "crowded",
+   "cameras": 1,
+   "process_fps_target": 2,
+   "note": "",
+   "error": null,
+   "analysed_fps_total": 1.92,
+   "analysed_fps_per_camera": 1.92,
+   "latency_ms_mean": 223.8,
+   "latency_ms_p95": 310.0,
+   "read_rate_fps": 25.46,
+   "lag_end_s": -1.1,
+   "camera_dropout_s": 0,
+   "people_mean": 0.2,
+   "frames_missing_per_camera": [
+    0
+   ],
+   "frames_repeated_per_camera": [
+    5
+   ],
+   "longest_repeat_run_per_camera": [
+    1
+   ],
+   "res_n_samples": 123,
+   "res_proc_cpu_pct_mean": 83.8,
+   "res_proc_cpu_pct_max": 125.6,
+   "res_sys_cpu_pct_mean": 57.8,
+   "res_sys_cpu_pct_max": 74.5,
+   "res_rss_mb_mean": 444.5,
+   "res_rss_mb_max": 448.5,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "crowded",
+   "cameras": 2,
+   "process_fps_target": 2,
+   "note": "",
+   "error": null,
+   "analysed_fps_total": 1.01,
+   "analysed_fps_per_camera": 1.01,
+   "latency_ms_mean": 447.4,
+   "latency_ms_p95": 558.5,
+   "read_rate_fps": 25.46,
+   "lag_end_s": -1.1,
+   "camera_dropout_s": 0,
+   "people_mean": 0.5,
+   "frames_missing_per_camera": [
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    19,
+    19
+   ],
+   "longest_repeat_run_per_camera": [
+    1,
+    3
+   ],
+   "res_n_samples": 128,
+   "res_proc_cpu_pct_mean": 83.7,
+   "res_proc_cpu_pct_max": 179.4,
+   "res_sys_cpu_pct_mean": 58.9,
+   "res_sys_cpu_pct_max": 93.4,
+   "res_rss_mb_mean": 450.1,
+   "res_rss_mb_max": 458.1,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "crowded",
+   "cameras": 3,
+   "process_fps_target": 2,
+   "note": "",
+   "error": null,
+   "analysed_fps_total": 0.98,
+   "analysed_fps_per_camera": 0.98,
+   "latency_ms_mean": 689.1,
+   "latency_ms_p95": 833.0,
+   "read_rate_fps": 25.51,
+   "lag_end_s": -1.2,
+   "camera_dropout_s": 0,
+   "people_mean": 0.4,
+   "frames_missing_per_camera": [
+    0,
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    20,
+    142,
+    10
+   ],
+   "longest_repeat_run_per_camera": [
+    1,
+    4,
+    1
+   ],
+   "res_n_samples": 131,
+   "res_proc_cpu_pct_mean": 125.8,
+   "res_proc_cpu_pct_max": 181.1,
+   "res_sys_cpu_pct_mean": 70.6,
+   "res_sys_cpu_pct_max": 88.3,
+   "res_rss_mb_mean": 506.0,
+   "res_rss_mb_max": 521.8,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "scaling",
+   "preset": "crowded",
+   "cameras": 4,
+   "process_fps_target": 2,
+   "note": "",
+   "error": null,
+   "analysed_fps_total": 0.87,
+   "analysed_fps_per_camera": 0.87,
+   "latency_ms_mean": 972.7,
+   "latency_ms_p95": 1141.1,
+   "read_rate_fps": 10.14,
+   "lag_end_s": 35.6,
+   "camera_dropout_s": 7.8,
+   "people_mean": 0.7,
+   "frames_missing_per_camera": [
+    129,
+    128,
+    52,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    7,
+    0,
+    1,
+    1
+   ],
+   "longest_repeat_run_per_camera": [
+    1,
+    0,
+    1,
+    1
+   ],
+   "res_n_samples": 136,
+   "res_proc_cpu_pct_mean": 142.4,
+   "res_proc_cpu_pct_max": 195.2,
+   "res_sys_cpu_pct_mean": 74.2,
+   "res_sys_cpu_pct_max": 91.0,
+   "res_rss_mb_mean": 543.9,
+   "res_rss_mb_max": 587.5,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "max_rate",
+   "preset": "crowded",
+   "cameras": 1,
+   "process_fps_target": 25.0,
+   "note": "app asked to analyse every frame",
+   "error": null,
+   "analysed_fps_total": 3.06,
+   "analysed_fps_per_camera": 3.06,
+   "latency_ms_mean": 246.2,
+   "latency_ms_p95": 316.7,
+   "read_rate_fps": 25.47,
+   "lag_end_s": -1.1,
+   "camera_dropout_s": 0,
+   "people_mean": 0.2,
+   "frames_missing_per_camera": [
+    0
+   ],
+   "frames_repeated_per_camera": [
+    1
+   ],
+   "longest_repeat_run_per_camera": [
+    1
+   ],
+   "res_n_samples": 124,
+   "res_proc_cpu_pct_mean": 135.5,
+   "res_proc_cpu_pct_max": 177.7,
+   "res_sys_cpu_pct_mean": 75.4,
+   "res_sys_cpu_pct_max": 92.5,
+   "res_rss_mb_mean": 438.3,
+   "res_rss_mb_max": 442.7,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "impairment",
+   "preset": "lightweight",
+   "cameras": 4,
+   "process_fps_target": 2,
+   "note": "tc netem delay 200ms 50ms on loopback (SIMULATED network condition)",
+   "error": null,
+   "analysed_fps_total": 1.71,
+   "analysed_fps_per_camera": 1.71,
+   "latency_ms_mean": 192.4,
+   "latency_ms_p95": 495.0,
+   "read_rate_fps": 25.87,
+   "lag_end_s": -2.1,
+   "camera_dropout_s": 0,
+   "people_mean": 1.2,
+   "frames_missing_per_camera": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    0,
+    20,
+    24,
+    2
+   ],
+   "longest_repeat_run_per_camera": [
+    0,
+    1,
+    1,
+    1
+   ],
+   "res_n_samples": 160,
+   "res_proc_cpu_pct_mean": 74.6,
+   "res_proc_cpu_pct_max": 207.9,
+   "res_sys_cpu_pct_mean": 56.5,
+   "res_sys_cpu_pct_max": 89.9,
+   "res_rss_mb_mean": 386.6,
+   "res_rss_mb_max": 446.6,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "impairment",
+   "preset": "lightweight",
+   "cameras": 4,
+   "process_fps_target": 2,
+   "note": "tc netem loss 5% on loopback (SIMULATED network condition)",
+   "error": null,
+   "analysed_fps_total": 1.56,
+   "analysed_fps_per_camera": 1.56,
+   "latency_ms_mean": 268.7,
+   "latency_ms_p95": 618.6,
+   "read_rate_fps": 25.54,
+   "lag_end_s": -1.3,
+   "camera_dropout_s": 0,
+   "people_mean": 1.5,
+   "frames_missing_per_camera": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    1,
+    10,
+    32,
+    39
+   ],
+   "longest_repeat_run_per_camera": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "res_n_samples": 135,
+   "res_proc_cpu_pct_mean": 103.2,
+   "res_proc_cpu_pct_max": 204.8,
+   "res_sys_cpu_pct_mean": 63.8,
+   "res_sys_cpu_pct_max": 89.3,
+   "res_rss_mb_mean": 417.7,
+   "res_rss_mb_max": 470.1,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  },
+  {
+   "kind": "impairment",
+   "preset": "lightweight",
+   "cameras": 4,
+   "process_fps_target": 2,
+   "note": "camera 2 stream stopped for 20 s then restarted (SIMULATED outage)",
+   "error": null,
+   "analysed_fps_total": 1.88,
+   "analysed_fps_per_camera": 1.88,
+   "latency_ms_mean": 141.5,
+   "latency_ms_p95": 202.0,
+   "read_rate_fps": 25.35,
+   "lag_end_s": -0.9,
+   "camera_dropout_s": 16.2,
+   "people_mean": 1.6,
+   "frames_missing_per_camera": [
+    0,
+    407,
+    0,
+    0
+   ],
+   "frames_repeated_per_camera": [
+    1,
+    32,
+    16,
+    0
+   ],
+   "longest_repeat_run_per_camera": [
+    1,
+    2,
+    1,
+    0
+   ],
+   "res_n_samples": 137,
+   "res_proc_cpu_pct_mean": 76.9,
+   "res_proc_cpu_pct_max": 174.1,
+   "res_sys_cpu_pct_mean": 55.2,
+   "res_sys_cpu_pct_max": 80.6,
+   "res_rss_mb_mean": 416.8,
+   "res_rss_mb_max": 447.0,
+   "res_gpu_pct_mean": null,
+   "res_gpu_pct_max": null,
+   "res_gpu_mem_mb_mean": null,
+   "res_gpu_mem_mb_max": null
+  }
+ ]
+}

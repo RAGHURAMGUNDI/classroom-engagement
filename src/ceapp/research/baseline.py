@@ -134,29 +134,52 @@ def welford_merge(n_a: int, mean_a: float, m2_a: float, values: List[float]) -> 
 
 
 PROFILE_SCHEMA = """
-CREATE TABLE IF NOT EXISTS baseline_profiles (
+CREATE TABLE IF NOT EXISTS baseline_contrib (
+    session_id INTEGER REFERENCES sessions(id) ON DELETE CASCADE,
     context_key TEXT NOT NULL, indicator TEXT NOT NULL,
-    n INTEGER, mean REAL, m2 REAL, updated_at REAL,
-    PRIMARY KEY (context_key, indicator)
+    n INTEGER, mean REAL, m2 REAL, created_at REAL
 );
 """
+# A course profile is the pooled summary of per-session contributions. Storing each
+# session's (n, mean, M2) separately means deleting a session (or retention purging
+# it) also removes its contribution: the profile is recomputed on read.
 
 
-def update_profile(con: sqlite3.Connection, key: str, per_indicator: Dict[str, List[float]]) -> None:
+def _pool(parts):
+    """Chan et al. parallel combination of (n, mean, M2) summaries."""
+    n, mean, m2 = 0, 0.0, 0.0
+    for nb, mb, m2b in parts:
+        if not nb:
+            continue
+        d = mb - mean
+        tot = n + nb
+        mean += d * nb / tot
+        m2 += m2b + d * d * n * nb / tot
+        n = tot
+    return n, mean, m2
+
+
+def update_profile(con: sqlite3.Connection, key: str, per_indicator: Dict[str, List[float]],
+                   session_id: int = None) -> None:
     con.executescript(PROFILE_SCHEMA)
     for ind, vals in per_indicator.items():
         vals = [v for v in vals if v is not None]
         if not vals:
             continue
-        row = con.execute("SELECT n, mean, m2 FROM baseline_profiles WHERE context_key=? AND indicator=?",
-                          (key, ind)).fetchone()
-        n, mean, m2 = welford_merge(*(row or (0, 0.0, 0.0)), vals)
-        con.execute("INSERT OR REPLACE INTO baseline_profiles VALUES (?,?,?,?,?,?)",
-                    (key, ind, n, mean, m2, time.time()))
+        n, mean, m2 = welford_merge(0, 0.0, 0.0, vals)
+        con.execute("INSERT INTO baseline_contrib VALUES (?,?,?,?,?,?,?)",
+                    (session_id, key, ind, n, mean, m2, time.time()))
     con.commit()
 
 
 def read_profile(con: sqlite3.Connection, key: str) -> Dict[str, Tuple[float, float, int]]:
     con.executescript(PROFILE_SCHEMA)
-    rows = con.execute("SELECT indicator, n, mean, m2 FROM baseline_profiles WHERE context_key=?", (key,)).fetchall()
-    return {ind: (mean, math.sqrt(m2 / (n - 1)) if n > 1 else 0.0, n) for ind, n, mean, m2 in rows}
+    rows = con.execute("SELECT indicator, n, mean, m2 FROM baseline_contrib WHERE context_key=?", (key,)).fetchall()
+    by: Dict[str, list] = {}
+    for ind, n, mean, m2 in rows:
+        by.setdefault(ind, []).append((n, mean, m2))
+    out = {}
+    for ind, parts in by.items():
+        n, mean, m2 = _pool(parts)
+        out[ind] = (mean, math.sqrt(m2 / (n - 1)) if n > 1 else 0.0, n)
+    return out

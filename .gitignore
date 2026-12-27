@@ -5,6 +5,7 @@ outputs/*
 !outputs/.gitkeep
 models/*
 !models/README.md
+!models/CHECKSUMS.json
 *.mp4
 *.avi
 *.mov
@@ -25,3 +26,28 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 .env
+
+# SQLite side files and local secrets (review issue 8)
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+.streamlit/secrets.toml
+# any media or keypoint dumps, wherever they are
+*.npy
+*.npz
+*.pkl
+*.webm
+*.h264
+*.ts
+
+# Shareable, non-personal data only (simulated output and blank/example templates).
+# Real recordings, real results and anything about real students stay ignored above.
+!data/examples/
+!data/examples/**
+!data/simulated/
+!data/simulated/**
+
+# pip install -e .
+*.egg-info/
+build/

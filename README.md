@@ -39,24 +39,50 @@ Each feature has its own tests (`tests/test_fNN_*.py`) and validation scenario:
 
 Try them all on a simulated class: `python process_video.py --demo --demo-cameras 2`
 
+## Flagship research modules (round 2)
+
+| Module | What it adds | Docs |
+|---|---|---|
+| **Multimodal classroom interaction** (optional audio, **off by default**) | Local voice-activity detection (energy / WebRTC / Silero) on approved microphone channels: instructor and class speech shares, overlap, turn changes, relative acoustic activity; audio-video clock offset and drift; teaching-phase fusion of vision, audio and instructor-marked events with reliability weights, automatic vision-only fallback, disagreement flags and uncertainty | [docs/multimodal.md](docs/multimodal.md) |
+| **Teaching Strategy Response Analytics** (needs instructor consent) | Event-aligned class response curves; latency, magnitude, duration, recovery; context-matched baselines; cluster-aware intervals; zone comparisons; between-activity comparisons; pooling across lectures (random effects); exploratory links to class-level polls and quizzes; post-lecture reports; dashboard tab "Teaching Strategy Analytics" | [docs/teaching_strategy.md](docs/teaching_strategy.md) |
+
+No transcription, voice identification, emotion recognition or stored audio. Speech activity is not engagement,
+posture is not attention, and associations in time are not causes.
+
+Try both on SIMULATED data (simulated class, simulated microphones, simulated observer annotations):
+
+```bash
+python process_video.py --demo-multimodal          # also writes outputs/reports/session_<id>.html
+./run_dashboard.sh                                 # tabs "Multimodal timeline" and "Teaching Strategy Analytics"
+python analyze_strategies.py                       # pool lectures
+python evaluate_multimodal.py --quick              # vision vs audio vs fused, ablations (simulated)
+python validate_strategy.py --reps 100             # statistical checks of the response metrics
+```
+
+Real audio (after approval only): `pip install -r requirements-audio.txt`, optionally
+`python download_models.py --vad`, set `audio.enabled`, `audio.approved`, `audio.source`, `audio.channels`,
+and measure clock offset/drift with `python estimate_av_sync.py --wav ... --video-claps ...`.
+Architecture diagram and definitions: [docs/multimodal.md](docs/multimodal.md). References:
+[docs/references.md](docs/references.md).
+
 ## Privacy rules built into the code
 
 | Rule | How it is enforced |
 |---|---|
 | Runs only on your computer or the IITB GPU server | Pose model runs with ONNX Runtime locally. No cloud, no LLM, no AI API anywhere. |
-| No internet at runtime | `privacy.block_network: true` blocks every outgoing connection from the program (`src/ceapp/privacy.py`). Model files are downloaded once, during setup. |
+| No internet at runtime | Enforced by the operating system ([docs/offline_deployment.md](docs/offline_deployment.md): network namespace, per-user firewall, or a camera network without internet). Inside the app: only listed LAN cameras may be opened, every socket of the process is audited through the OS once a minute, and Python-level connections are blocked. Model files are downloaded once, during setup. |
 | No video or images saved | Frames are processed in memory and dropped. A test (`tests/test_privacy.py`) checks that no image/video file is created. |
 | No faces, no identity | No face detection, recognition or emotion. Temporary track numbers last a few seconds and are never saved. |
 | Only class-level numbers stored | SQLite holds sessions, per-minute class and zone averages, and research summaries (phase, synchrony, responses, change points, grid cells). There is no table for individual people. |
-| Small groups hidden | Any minute, zone or spatial cell with fewer than `min_group_size` (default 5) people is not shown or stored. |
+| Small groups hidden | No behavioural number about fewer than `min_group_size` (default 5) people is stored or exported, including action counts, synchrony, change points, response summaries and spatial cells; hidden parts cannot be recovered by subtracting published totals (`src/ceapp/disclosure.py`, `python audit_privacy.py`). |
 | Dashboard local only | Bound to `127.0.0.1`; Streamlit telemetry switched off. |
-| Retention | Sessions older than `retention_days` (default 90) are deleted automatically; any session can be deleted in the dashboard. |
+| Retention | Sessions older than `retention_days` (default 90) are deleted automatically; any session can be deleted in the dashboard. Deletion overwrites freed pages (`secure_delete`, `VACUUM`). |
 
 More detail and how to verify: [docs/privacy.md](docs/privacy.md).
 
 ## Setup on a Mac (one time)
 
-You need **Python 3.11 or 3.12** (the Mac's built-in 3.9 is too old). Get it from
+You need **Python 3.12 or 3.13** (the Mac's built-in 3.9 is too old). Get it from
 <https://www.python.org/downloads/macos/> or `brew install python@3.12`.
 
 ```bash
@@ -68,6 +94,35 @@ chmod +x setup_mac.sh run_dashboard.sh
 
 The script creates a private Python environment (`.venv`), installs the packages, downloads the pose model
 (the only step that needs internet) and runs the tests.
+
+## Quick start: a live class in one command
+
+After the one-time setup below, on the class laptop:
+
+```bash
+cd classroom-engagement
+./run_class.sh --check-only --camera 0     # 1. day before: checks only, starts nothing
+./run_class.sh --camera 0 --label "Week 1" # 2. in class: checks again, then starts
+```
+
+`run_class` checks, in order: Python version, `config.yaml`, the pose model files for the chosen preset,
+free disk space for the database, and every camera (it reads one frame into memory to get its size and drops
+it). Each problem is printed as `[FAIL]` with what to do, and nothing starts until all checks pass. Then it starts
+the session and the dashboard at <http://127.0.0.1:8501> (this computer only). **Ctrl+C ends the class**; the
+data so far is saved. A second Ctrl+C closes the dashboard.
+
+| Situation | Command |
+|---|---|
+| Built-in webcam | `./run_class.sh --camera 0` |
+| Two cameras (fused) | `./run_class.sh --camera 0 --camera 1` (first = front camera) |
+| Approved classroom IP camera | add its LAN address to `privacy.approved_camera_hosts`, then `./run_class.sh --camera rtsp://192.168.1.50/stream` |
+| Cameras and calibration from `config.yaml` | `./run_class.sh` (no `--camera`) |
+| Fixed length | `--minutes 55` |
+| Without dashboard | `--no-dashboard` |
+
+`--camera` replaces the cameras in `config.yaml`, including their calibration; for calibrated 2-3 camera setups
+list them in `config.yaml` and run without `--camera`. After `pip install -e .` (done by `setup_mac.sh`) the same
+command is also available as `run-class`. All options: `./run_class.sh --help`.
 
 ## Using it
 
@@ -130,6 +185,7 @@ SQLite (outputs/classroom.db)  ──►  local dashboard (127.0.0.1)
 |---|---|
 | `src/ceapp/` | All the logic (pose, features, tracking, aggregation, storage, privacy) |
 | `dashboard/app.py` | Local dashboard |
+| `run_class.py` / `run_class.sh` | One-command live class: checks cameras, config, models, then starts |
 | `process_video.py` | Analyse a video, webcam or stream; `--demo` for simulated data |
 | `check_setup.py` | Stage-1 check on a single image |
 | `download_models.py` | One-time model download |
@@ -151,15 +207,21 @@ Speed on your Mac is not known yet. Measure it with a sample video and check the
 
 ## Status and known limits
 
-- Tested here with simulated keypoints only (55 tests and 24 validation checks, all on simulated data). The real
-  pose model could not be downloaded in the build environment, so the first real run on your Mac is the true
-  Stage-1 test.
+- **Nothing here has been validated on real classroom video.** Indicator and feature results come from the
+  simulator. The real RTMPose/RTMO/YOLOX checkpoints have been run on GitHub's Apple Silicon runner, which
+  checked shapes, CPU-vs-CoreML agreement and speed, but not accuracy (collaboration/VALIDATION_RESULTS.md §7).
+  The CoreML provider fails on the YOLOX detector, and the app falls back to CPU for it. On your Mac, run
+  `python verify_pose_backend.py --all`. The real-video plan is [docs/validation_protocol.md](docs/validation_protocol.md).
+- Review round 1 (Dec 2026): see [collaboration/](collaboration/) for the issue-by-issue changes, test evidence,
+  the independent review, and the roadmap. Work happens on development branches; `main` changes only after approval.
+- Python 3.12 or 3.13 (numpy 2.5.3 has no 3.11 wheels).
 - Thresholds in `config.yaml` are starting guesses. They depend on camera height and angle and must be calibrated.
-- "Facing the front" assumes the camera sits near the board.
-- Zones (front/middle/back) are split by image height and need adjusting per room.
-- No validation yet against human observers (planned: COPUS-style observer coding).
+- "Head oriented to the front camera" assumes the camera sits near the board.
+- Multi-camera fusion depends on calibration quality: use 6+ floor points and check `calibration_report()`.
+- Live cameras that drop are re-opened automatically (backoff 1-10 s, session stops after
+  `source.reconnect_timeout_s`). Time-offset correction between cameras applies to recorded files only (see the roadmap).
+- Model weights carry training-data terms, some non-commercial ([docs/licences.md](docs/licences.md)).
 - OpenPose was not used: its licence is non-commercial only and its Caffe build often fails on new CUDA versions.
-  RTMPose/RTMO are Apache-2.0 and easier to install. OpenPose can be compared later if required.
 
 ## Moving to the C-MInDS GPU server
 

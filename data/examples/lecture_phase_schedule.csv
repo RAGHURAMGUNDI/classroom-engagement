@@ -1,0 +1,8 @@
+start_s,end_s,phase
+0,600,lecture
+600,780,qa
+780,1200,lecture
+1200,1500,discussion
+1500,1980,individual_work
+1980,2100,transition
+2100,2700,lecture

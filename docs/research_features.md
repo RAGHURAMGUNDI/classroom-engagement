@@ -143,13 +143,16 @@ cameras, a student who habitually holds their head low and one whose left arm is
 
 ## What still needs real data
 
-Simulated validation shows each method works as designed. It cannot show that:
+Simulated validation shows each method is implemented as designed (the simulator shares the methods'
+assumptions, so these are implementation checks, not accuracy results). It cannot show that:
 
-1. the indicators relate to engagement as judged by trained observers (planned: COPUS-style coding of the same
-   lectures, then correlation per indicator and per phase);
+1. the observable indicators agree with trained human observers coding the SAME observable behaviour
+   (head raised, arm raised, group work) — see [validation_protocol.md](validation_protocol.md). Whether any
+   indicator relates to engagement or learning is a separate research question that this system does not answer;
 2. the action rules hold on real skeletons from RTMPose in IIT Bombay lecture halls (planned: a few hundred
    labelled 3-second clips of consenting volunteers);
-3. inferred phases match what actually happened (planned: compare with an instructor log);
+3. inferred phases match what actually happened (independent observer annotations, scored with
+   `evaluate_phases.py`; a schedule given to the app can never be its own reference);
 4. results are fair across seat positions, clothing, body types and disabilities (planned: per-group error
    analysis on the labelled clips).
 

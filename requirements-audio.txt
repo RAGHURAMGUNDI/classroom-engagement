@@ -1,0 +1,6 @@
+# OPTIONAL audio extras (only after institutional approval; audio is off by default).
+# The built-in energy VAD needs nothing extra. Licences verified from package metadata (docs/licences.md).
+webrtcvad-wheels==2.0.14.post1   # MIT wrapper around Google's WebRTC VAD C code (audio.vad: webrtc)
+sounddevice==0.5.2               # MIT; only for LIVE microphones (audio.source: "device:...")
+# Silero VAD (MIT) is not installed with pip (its package pulls in PyTorch): run
+#   python download_models.py --vad      -> models/vad/silero_vad.onnx, run by ONNX Runtime

@@ -1,5 +1,7 @@
-# Python 3.11 or 3.12. Versions pinned so everyone on the team gets the same setup.
-# Licences: see docs/licences.md (all permissive: Apache-2.0, BSD, MIT).
+# Python 3.12 or 3.13 (numpy 2.5.3 has no Python 3.11 wheels; checked for macOS arm64 with pip download).
+# opencv-python and opencv-contrib-python are both required by rtmlib; they share the cv2 module and
+# MUST stay at the same version.
+# Licences: see docs/licences.md (packages permissive; model WEIGHTS have dataset terms, some non-commercial).
 numpy==2.5.3
 opencv-python==5.0.0.93
 opencv-contrib-python==5.0.0.93

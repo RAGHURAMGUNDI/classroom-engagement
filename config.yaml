@@ -14,6 +14,9 @@ source:
   process_fps: 2
   # Stop after this many minutes (null = run until the video ends / Ctrl+C).
   max_minutes: null
+  # Live cameras that drop are re-opened automatically (backoff 1-10 s). Stop the
+  # session only if a camera stays unreachable longer than this.
+  reconnect_timeout_s: 120
 
 model:
   # "rtmlib" = real pose model (RTMPose / RTMO, runs locally via ONNX Runtime)
@@ -26,12 +29,30 @@ model:
   # cpu | cuda (NVIDIA GPU server) | mps (Apple Silicon, experimental)
   device: "cpu"
   models_dir: "models"
+  # Drop detections whose mean upper-body keypoint score is below this (removes the
+  # spurious low-score box RTMO returns on empty frames).
+  min_person_score: 0.3
 
 privacy:
-  # Block all outgoing internet connections from this program while it runs.
+  # The real protection is the operating system: run offline as described in
+  # docs/offline_deployment.md. The two settings below are extra checks inside the app.
+  # Python-level guard: blocks Python sockets to anything but localhost/approved cameras.
   block_network: true
+  # Once a minute, ask the OS for ALL sockets of this program (also FFmpeg/ONNX native
+  # code) and stop if any is neither local nor an approved camera.
+  audit_connections: true
+  audit_interval_s: 1.0       # background OS socket check (a detector; the OS firewall does the blocking)
+  # Refuse to start if this machine can reach the internet (set true for the pilot machine,
+  # after setting up docs/offline_deployment.md). Off on development laptops.
+  require_offline: false
+  # IP cameras on the classroom's local network that may be opened (IP or LAN hostname).
+  # Nothing is allowed automatically from a camera URL. Example: ["192.168.1.50"]
+  approved_camera_hosts: []
   # Hide any number based on fewer people than this (class and each zone).
   min_group_size: 5
+  # An indicator is published for a minute only if, in at least this share of the minute's
+  # frames, k or more students had a VALID measurement of that indicator (review R1-01).
+  min_valid_frame_share: 0.5
   # Students expected in the room (optional). Used only to show coverage %.
   expected_students: null
   # Delete sessions older than this many days when the program starts.
@@ -91,9 +112,38 @@ cameras: []
 #    role: aux
 #    room_points: {image: [...], room: [...]}
 
+# Round 7: per-student posture records for CONSENTING students only (docs/individual_module.md).
+# OFF by default. Refuses to start without all three files/references below. Measures head
+# direction only: not eye movement, not focus or attention. No face recognition: students are
+# linked by seat through the consent list. Records stay on this machine (output_dir, owner-only
+# permissions) and are deleted after retention_days.
+individual:
+  enabled: false
+  ethics_approval_ref: ""          # e.g. IITB-IEC-2026-xxx (required)
+  consent_csv: ""                  # roll_number, seat_id, consented (yes/no), consent_date
+  seat_map_csv: ""                 # seat_id, cam, x0, y0, x1, y1 (seat box in image pixels)
+  output_dir: outputs/individual
+  retention_days: 30
+  long_head_down_s: 180            # a continuous head-down run this long counts as one episode
+  min_shoulder_px: 18              # smaller people are "not measurable" (too far from the camera)
+
+# Round 6 deployment: 1 camera works on its own, 2 cameras is the recommended set-up,
+# 3 is the maximum (large halls). Per camera (under cameras:) you may set pixel_sigma,
+# fusion_weight and min_person_score; fit them on development footage with
+# benchmarks/deploy_eval.py (docs/DEPLOYMENT_1_2_3_CAMERAS.md).
+fusion:
+  mode: default          # default | adaptive (camera-specific confidence weighting)
+  min_support: 0.0       # adaptive: a person seen by ONE camera needs weight x score >= this
+  max_cameras: 3
+
 room:
   room_points: null        # calibration for a single camera (same format as above)
-  fusion_radius_m: 0.45    # views closer than this from different cameras = same person
+  fusion_radius_m: 0.45    # used only when position uncertainty is unknown
+  # Pixel error of the floor calibration + seat guess, propagated to metres for
+  # matching people between cameras. Measure it with calibration_report() using
+  # 6+ calibration points (leave-one-out error).
+  calibration_pixel_sigma: 5.0
+  seat_sigma_m: 0.15
   front_until_m: null      # zones by distance from the board when calibrated
   middle_until_m: null
   width_m: null            # room size, for the spatial grid when calibrated
@@ -121,6 +171,10 @@ synchrony:
 teacher:
   region: null             # [x0, y0, x1, y1] (0..1) of camera `camera` where the teacher stands
   camera: 0
+  # The teacher is one identifiable person. Their presence, movement and gesture
+  # times are analysed only with their written consent. Without it the teacher is
+  # only removed from the student counts (docs/privacy.md, rule R6).
+  consent: false
   events_csv: null         # optional log: time_s,event (e.g. slide_change, question)
   gesture_seconds: 0.5
   walk_speed: 0.6          # shoulder-widths per second
@@ -129,7 +183,7 @@ response:
   post_s: 20
   lag_s: 2
   n_null: 200              # random time points for the permutation test
-  min_events: 3
+  min_events: 8           # fewer events give meaningless bootstrap intervals
 
 # F5: temporal action recognition
 actions:
@@ -185,8 +239,57 @@ changepoint:
   bin_s: 10
   penalty_beta: 3.0
   min_segment_bins: 6        # a new level must last >= 1 minute
-  min_strength: 3.0          # shift of at least 3 noise SDs
+  min_strength: 2.5          # shift of at least 2.5 LONG-RUN noise SDs (autocorrelation-adjusted)
   min_delta_pct: 8           # and at least 8 percentage points (shares)
   min_delta_movement: 0.03
   cusum_k: 0.5
   cusum_h: 5.0
+
+# ---------------------------------------------------------------------------
+# Optional audio (Feature: multimodal classroom interaction). OFF by default.
+# Needs institutional approval: set BOTH enabled and approved to true. Only speech /
+# no-speech activity and sound levels are computed per approved microphone channel;
+# no transcription, no speaker or voice identification, no emotion recognition, no
+# audio is ever written. The instructor channel is used only with teacher.consent.
+audio:
+  enabled: false
+  approved: false
+  source: null                # an approved .wav recording, or "device:<name or index>" (needs sounddevice)
+  channels:                   # channel index of each approved microphone
+    instructor: 0             # lapel microphone of the instructor
+    classroom: 1              # room microphone
+  device_rate: 48000
+  vad: energy                 # energy (built in) | webrtc (webrtcvad-wheels) | silero (python download_models.py --vad)
+  speech_threshold: 0.5
+  leak_margin_db: 6           # room speech must exceed the instructor's leaked voice by this much
+  turn_gap_s: 1.5             # silent gaps shorter than this do not end a turn
+  min_turn_s: 1.0
+  smooth_frames: 5            # median smoothing of speech decisions (x 32 ms)
+  sync:                       # t_video = offset_s + (1 + drift_ppm/1e6) * t_audio
+    offset_s: 0.0             # measure with estimate_av_sync.py (clap at start and end)
+    drift_ppm: 0.0
+
+# Multimodal teaching-phase fusion (vision + audio if available + instructor-marked events)
+multimodal:
+  enabled: true
+  stay: 0.85                  # temporal smoothing: probability that the phase continues
+  params_file: null           # JSON fitted on independently annotated lessons (evaluate_multimodal.py --fit)
+
+# Teaching Strategy Response Analytics (needs teacher.consent: the instructor's teaching is analysed)
+strategy:
+  enabled: true
+  annotations_csv: null       # INDEPENDENT reference: start_s,end_s,activity (board_teaching, presentation,
+                              # questioning, group_discussion, independent_problem_solving, transition)
+  events_csv: null            # optional instructor/observer events: t_s,event (e.g. question_posed, poll_start)
+  pre_s: 30                   # baseline window before each event
+  post_s: 90                  # response window after each event
+  lag_s: 5
+  effect_window_s: 30         # primary effect: mean change in [lag, lag + 30 s) (pre-register this)
+  alpha: 0.05                 # latency/peak/duration/recovery shown only if p (matched) < alpha
+  bin_s: 5
+  min_events: 3               # fewer events of a type in a lecture: nothing stored
+  reliable_events: 8          # below this a lecture's result is flagged "few events": pool across lectures
+  avoid_s: 30                 # pseudo-events for the matched baseline keep this far from real events
+  n_null: 500                 # context-matched pseudo-events for the baseline comparison
+  band_z: 2.0
+  auto_report: false          # write outputs/reports/session_<id>.html after each session

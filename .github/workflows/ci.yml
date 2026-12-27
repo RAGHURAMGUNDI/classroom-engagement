@@ -1,0 +1,613 @@
+name: CI
+
+# Syntax, unit, integration and privacy-regression tests on every push and pull request.
+# Everything here uses the SIMULATOR or stand-in ONNX models: no classroom data, and no
+# claim of real-world accuracy. The real-model check is a separate, manual job.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      real_models:
+        description: "Also download the real RTMPose/RTMO models and verify them on Apple Silicon"
+        type: boolean
+        default: false
+      real_benchmark:
+        description: "Real-footage benchmark (WILDTRACK multi-camera + EPFL live RTSP replay) with the real models"
+        type: boolean
+        default: false
+      wildtrack_benchmark:
+        description: "Only the WILDTRACK multi-camera benchmark"
+        type: boolean
+        default: false
+      deploy_benchmark:
+        description: "Round 6: 1/2/3-camera deployment evaluation (all combos, held-out test split, tiling variants)"
+        type: boolean
+        default: false
+      deploy_eval_run_id:
+        description: "Round 6: only re-run the evaluation, using detections from this earlier run id"
+        type: string
+        default: ""
+      citic_rtsp_only:
+        description: "CITIC: only the live RTSP replay (skip model accuracy)"
+        type: boolean
+        default: false
+      citic_benchmark:
+        description: "CITIC-MTMC real indoor CCTV benchmark (CC BY-NC-SA 4.0)"
+        type: boolean
+        default: false
+      rtsp_benchmark:
+        description: "Only the EPFL indoor benchmark + live RTSP replay"
+        type: boolean
+        default: false
+      ouc_benchmark:
+        description: "OUC-CGE real classroom videos (CC BY 4.0, OSF brd2c): run the models, no ground-truth boxes"
+        type: boolean
+        default: false
+      ouc_clips_per_level:
+        description: "OUC-CGE: clips to sample per engagement level (0 = discovery only)"
+        type: string
+        default: "0"
+      kaggle_benchmark:
+        description: "Kaggle classroom datasets (needs repo secrets KAGGLE_USERNAME and KAGGLE_KEY)"
+        type: boolean
+        default: false
+      kaggle_datasets:
+        description: "Kaggle slugs, space separated (owner/name)"
+        type: string
+        default: "datresearch/classroom-student-image-dataset mustafaxgm/classroom-student-engagement-dataset"
+      kaggle_search_only:
+        description: "Kaggle: only search and print candidate classroom datasets with licences"
+        type: boolean
+        default: false
+      publish_models:
+        description: "Download the open pose (and VAD) models and attach them to the GitHub release 'models-v1'"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: tests (${{ matrix.os }}, py${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, python: "3.12" }
+          - { os: ubuntu-24.04, python: "3.13" }
+          - { os: macos-latest, python: "3.12" }  # Apple Silicon (arm64); macos-14 image is retired
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Install (pinned)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt onnx==1.23.2 webrtcvad-wheels==2.0.14.post1
+      - name: Platform
+        run: python -c "import platform, onnxruntime as o; print(platform.platform(), platform.machine(), o.get_available_providers())"
+      - name: Syntax
+        run: python -m compileall -q src dashboard tests deploy *.py
+      - name: Unit + integration + privacy tests
+        run: python -m pytest -q --durations=10
+      - name: Model I/O contract with stand-in ONNX files (real rtmlib + ONNX Runtime code path)
+        run: python verify_pose_backend.py --contract-only --all --repeats 2
+      - name: One-command start installs and runs its checks (no models here, so a FAIL exit 2 is expected)
+        run: |
+          pip install -e . --no-deps
+          run-class --help > /dev/null
+          set +e; run-class --check-only --no-dashboard --camera data/no_such_video.mp4; rc=$?; set -e
+          test "$rc" = "2"
+
+  privacy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt onnx==1.23.2
+      - name: No data, media or model files tracked in Git
+        run: |
+          # Allowed exceptions, nothing about real people: SIMULATED output and its database
+          # (data/simulated/), blank/example templates (data/examples/, CSV only), and charts of
+          # aggregate numbers (docs/benchmark_figures/, PNG only). Video and models are never allowed.
+          bad=$(git ls-files | grep -Ei '\.(db|sqlite3?|mp4|avi|mov|mkv|jpe?g|png|npy|npz|pkl|onnx|csv|webm|h264)$' \
+                | grep -Ev '^data/simulated/[^ ]+\.(csv|db)$' | grep -Ev '^data/examples/[^ ]+\.csv$' \
+                | grep -Ev '^docs/benchmark_figures/[^ ]+\.png$' || true)
+          if [ -n "$bad" ]; then echo "Tracked data/media files:"; echo "$bad"; exit 1; fi
+          # the simulated database must pass the disclosure audit too
+          python audit_privacy.py data/simulated/sessions/simulated_classroom.db
+      - name: Disclosure audit of a simulated session database
+        run: |
+          python process_video.py --demo --max-minutes 4 --label "CI simulated"
+          python - <<'PY'
+          import sqlite3, sys
+          con = sqlite3.connect("outputs/classroom.db")
+          sessions = con.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+          minutes = con.execute("SELECT COUNT(*) FROM minutes").fetchone()[0]
+          zones = con.execute("SELECT COUNT(*) FROM zone_minutes").fetchone()[0]
+          published = con.execute("SELECT COUNT(*) FROM minutes WHERE head_up_pct IS NOT NULL").fetchone()[0]
+          print(f"sessions={sessions} minutes={minutes} zone_rows={zones} published_minutes={published}")
+          sys.exit(0 if sessions >= 1 and minutes >= 3 and zones >= 3 and published >= 1 else 1)
+          PY
+          python audit_privacy.py
+      - name: Offline at the OS level (network namespace, Python guard switched off)
+        run: |
+          PY=$(which python)
+          sudo unshare -n "$PY" deploy/check_offline.py
+          # fresh namespace: only loopback, brought up for localhost tests; no route out
+          sudo unshare -n sh -c "$PY deploy/netns_lo_up.py && PYTHONPATH=src $PY -m pytest -q -p no:cacheprovider tests/test_privacy.py tests/test_disclosure.py"
+          # (tests/test_offline_os.py makes its own namespaces with unshare -rn; it runs in the tests job)
+      - name: Dependency licences
+        run: python audit_licences.py
+
+  simulated-validation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Simulated checks (implementation checks, NOT real-world validation)
+        run: |
+          python validate_uncertainty.py --reps 300
+          python validate_multicamera.py --minutes 1 --seeds 1
+          python validate_research_features.py
+          python evaluate_multimodal.py --quick
+          python validate_strategy.py --reps 40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simulated-validation
+          path: |
+            outputs/*.csv
+            outputs/*.json
+            docs/validation_report.md
+            docs/multimodal_results.md
+
+  real-models-apple-silicon:
+    if: github.event_name == 'workflow_dispatch' && inputs.real_models
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Download real checkpoints (the only step that uses the internet)
+        run: python download_models.py --all
+      - name: Verify real inference (shapes, CPU vs CoreML, timing)
+        run: python verify_pose_backend.py --all
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pose-check-macos-arm64
+          path: |
+            outputs/pose_check.json
+            models/CHECKSUMS.json
+
+  # Model files are too large for Git (and must not be in it). This job downloads them from
+  # their official sources, records SHA-256 checksums and licences, and attaches them to the
+  # private release "models-v1", so the project Mac / C-MInDS can fetch them with
+  # `gh release download models-v1 -D models` (or download_models.py --from-release).
+  publish-models:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_models
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Download every preset + Silero VAD from the official sources
+        run: python download_models.py --all --vad
+      - name: Checksums and licence notes
+        run: |
+          cd models
+          find . -name '*.onnx' | sort | xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cp ../docs/licences.md LICENCES.md
+      - name: Publish to release models-v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd models
+          files=$(find . -name '*.onnx' | sort)
+          # flatten names (vad/silero_vad.onnx -> vad__silero_vad.onnx) for release assets
+          mkdir -p ../release
+          for f in $files; do cp "$f" "../release/$(echo ${f#./} | sed 's#/#__#g')"; done
+          cp SHA256SUMS.txt LICENCES.md CHECKSUMS.json ../release/ 2>/dev/null || cp SHA256SUMS.txt LICENCES.md ../release/
+          ls -la ../release
+          gh release view models-v1 >/dev/null 2>&1 || gh release create models-v1 --target "$GITHUB_SHA" \
+            --title "Pose and VAD models (open licences)" \
+            --notes "RTMPose / RTMO / YOLOX ONNX files (Apache-2.0, OpenMMLab via rtmlib) and Silero VAD (MIT), downloaded unchanged from their official sources by CI. See LICENCES.md and SHA256SUMS.txt. Fetch: gh release download models-v1 -D models, then python download_models.py --from-release to put them in place."
+          gh release upload models-v1 ../release/* --clobber
+
+  # ---------------------------------------------------------------- real-footage benchmarks
+  # Downloads public research footage (never committed), runs the REAL models, uploads only
+  # aggregate results and charts as a workflow artifact. See docs/REAL_WORLD_MULTICAMERA_BENCHMARK.md.
+  bench-wildtrack:
+    if: github.event_name == 'workflow_dispatch' && (inputs.real_benchmark || inputs.wildtrack_benchmark)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt matplotlib==3.11.2
+      - name: Dataset access checks (logged, nothing hidden)
+        run: |
+          mkdir -p results
+          {
+          for u in https://vision.seas.harvard.edu/interactions/ https://osf.io/brd2c/ "https://api.osf.io/v2/nodes/brd2c/" \
+                   "https://api.osf.io/v2/nodes/brd2c/files/osfstorage/" https://huggingface.co/datasets/wintonYF/SCB-Dataset \
+                   http://documents.epfl.ch/groups/c/cv/cvlab-unit/www/data/Wildtrack/Wildtrack_dataset_full.zip \
+                   https://documents.epfl.ch/groups/c/cv/cvlab-pom-video1/www/6p-c0.avi; do
+            echo "== $u"; curl -sSIL --max-time 30 "$u" | grep -iE "^HTTP|content-length|content-type|location" || echo "unreachable"
+          done
+          echo "== OSF node JSON"; curl -sSL --max-time 30 "https://api.osf.io/v2/nodes/brd2c/" | head -c 3000; echo
+          echo "== OSF files"; curl -sSL --max-time 30 "https://api.osf.io/v2/nodes/brd2c/files/osfstorage/" | head -c 6000; echo
+          echo "== OSF licence"; curl -sSL --max-time 30 "https://api.osf.io/v2/licenses/563c1cf88c5e4a3877f9e96a/" | head -c 1500; echo
+          for f in high mid Low; do echo "== OSF folder $f (first files)"; done
+          curl -sSL --max-time 30 "https://api.osf.io/v2/nodes/brd2c/files/osfstorage/" | python3 -c "
+          import sys, json, urllib.request
+          d = json.load(sys.stdin)
+          for f in d['data']:
+              url = f['relationships']['files']['links']['related']['href']
+              sub = json.load(urllib.request.urlopen(url, timeout=30))
+              print(f['attributes']['name'], 'items:', sub['links'].get('meta', {}).get('total'),
+                    [ (x['attributes']['name'], x['attributes'].get('size')) for x in sub['data'][:5] ])
+          " || true
+          } 2>&1 | tee results/dataset_access_log.txt
+      - name: Download models (official sources)
+        run: python download_models.py --all
+      - name: Download WILDTRACK (public research release, never committed)
+        run: |
+          df -h / /mnt
+          sudo mkdir -p /mnt/wt && sudo chown $USER /mnt/wt && cd /mnt/wt
+          url=http://documents.epfl.ch/groups/c/cv/cvlab-unit/www/data/Wildtrack/Wildtrack_dataset_full.zip
+          start=$(date +%s)
+          for i in $(seq 1 15); do curl -sSL --retry 3 -C - -o wt.zip "$url" && break; echo "resume attempt $i"; sleep 5; done
+          echo "zip bytes: $(stat -c %s wt.zip) (expected 6807496358), seconds: $(( $(date +%s) - start ))" | tee -a $GITHUB_WORKSPACE/results/dataset_access_log.txt
+          # The archive's central directory has 32-bit offsets past 4 GB (no zip64), so unzip and
+          # Python's zipfile fail; benchmarks/fix_zip_extract.py corrects the wrapped offsets (CRC-checked).
+          python3 $GITHUB_WORKSPACE/benchmarks/fix_zip_extract.py wt.zip . annotations_positions/ calibrations/ Image_subsets/ && rm wt.zip
+          top=$(find . -maxdepth 3 -type d -name annotations_positions | head -1 | xargs dirname)
+          echo "WT_ROOT=/mnt/wt/$top" >> $GITHUB_ENV
+          ls "$top/calibrations"/*; ls "$top/annotations_positions" | wc -l; ls "$top/Image_subsets"; df -h /mnt
+      - name: Inference with the real models (3 presets, every 2nd annotated frame, 7 cameras)
+        run: python benchmarks/wildtrack.py infer --root "$WT_ROOT" --presets lightweight balanced crowded --step 2
+      - name: Evaluate (app fusion code) and charts
+        run: |
+          python benchmarks/wildtrack.py evaluate --root "$WT_ROOT" --out results/wildtrack
+          python benchmarks/plots.py --wildtrack results/wildtrack/wildtrack_results.json --out results/figures
+      - name: Aggregate results into the log (artifact storage is not reachable from the analysis workspace)
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - --exclude='*.png' results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-wildtrack-aggregate
+          path: |
+            results/
+          retention-days: 14
+
+  bench-rtsp:
+    if: github.event_name == 'workflow_dispatch' && (inputs.real_benchmark || inputs.rtsp_benchmark)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt matplotlib==3.11.2
+      - name: FFmpeg and MediaMTX
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          url=$(curl -sSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/bluenviron/mediamtx/releases/latest | grep -o 'https://[^"]*linux_amd64.tar.gz' | head -1)
+          echo "MediaMTX: $url"; curl -sSL -o mtx.tgz "$url"
+          tar xzf mtx.tgz && ls -la mediamtx mediamtx.yml
+      - name: Download models (official sources)
+        run: python download_models.py --all
+      - name: Download EPFL Laboratory 6-person sequence (research use; never committed)
+        run: |
+          mkdir -p data/epfl_lab results && cd data/epfl_lab
+          for c in 0 1 2 3; do curl -sSL --retry 3 -O https://documents.epfl.ch/groups/c/cv/cvlab-pom-video1/www/6p-c$c.avi; done
+          curl -sSL -O https://www.epfl.ch/labs/cvlab/wp-content/uploads/2018/08/calibration-6p.txt
+          curl -sSL -O https://www.epfl.ch/labs/cvlab/wp-content/uploads/2018/08/gt_lab_6p.txt
+          ls -la; for f in *.avi; do ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate,nb_frames -of compact $f; done
+          echo "--- calibration-6p.txt"; head -40 calibration-6p.txt; echo "--- gt_lab_6p.txt"; head -20 gt_lab_6p.txt; wc -l gt_lab_6p.txt
+      - name: EPFL Laboratory multi-camera accuracy (real models, indoor, 4 cameras)
+        run: |
+          python benchmarks/epfl_lab.py infer --root data/epfl_lab --presets lightweight balanced crowded --step 25
+          python benchmarks/epfl_lab.py evaluate --root data/epfl_lab --out results/epfl_lab
+      - name: Live RTSP replay at original frame rate, real models
+        run: |
+          python benchmarks/rtsp_suite.py --videos data/epfl_lab/6p-c0.avi data/epfl_lab/6p-c1.avi data/epfl_lab/6p-c2.avi data/epfl_lab/6p-c3.avi \
+            --mediamtx "./mediamtx mediamtx.yml" --presets lightweight balanced crowded --seconds 60 --max-cams 8 \
+            --footage "EPFL Laboratory 6-person sequence (indoor, adults, 4 cameras, 360x288, 25 fps)." --out results/rtsp
+          python benchmarks/plots.py --rtsp results/rtsp/rtsp_results.json --epfl results/epfl_lab/epfl_lab_results.json --out results/figures
+      - name: Aggregate results into the log (artifact storage is not reachable from the analysis workspace)
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - --exclude='*.png' results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-rtsp-aggregate
+          path: results/
+          retention-days: 14
+
+  bench-citic:
+    if: github.event_name == 'workflow_dispatch' && (inputs.real_benchmark || inputs.citic_benchmark || inputs.citic_rtsp_only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt matplotlib==3.11.2
+      - name: FFmpeg and MediaMTX
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          url=$(curl -sSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/bluenviron/mediamtx/releases/latest | grep -o 'https://[^"]*linux_amd64.tar.gz' | head -1)
+          curl -sSL -o mtx.tgz "$url" && tar xzf mtx.tgz && ls -la mediamtx mediamtx.yml
+      - name: CITIC-MTMC metadata (licence, calibration, ground truth) and videos from Zenodo
+        run: |
+          mkdir -p results && sudo mkdir -p /mnt/citic && sudo chown $USER /mnt/citic
+          git clone -q --depth 1 https://github.com/GTEC-UDC/citic-mtmc-dataset /mnt/citic/meta
+          grep -A3 -i "^### License" /mnt/citic/meta/Readme.md | tee results/citic_licence.txt
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.request
+          rec = json.load(urllib.request.urlopen("https://zenodo.org/api/records/17512043", timeout=60))
+          print("title:", rec["metadata"]["title"]); print("licence:", rec["metadata"].get("license"))
+          print("access:", rec["metadata"].get("access_right"))
+          files = rec["files"]
+          for f in files: print(f["key"], f["size"])
+          total = sum(f["size"] for f in files); print("total bytes", total)
+          # capture1 first; all captures if the whole record is small enough for the runner
+          want = [f for f in files if "capture1" in f["key"] or total < 25e9]
+          for f in want:
+              dst = os.path.join("/mnt/citic/videos", f["key"])
+              os.makedirs(os.path.dirname(dst), exist_ok=True)
+              subprocess.run(["curl", "-sSL", "--retry", "5", "-C", "-", "-o", dst, f["links"]["self"]], check=True)
+              if dst.endswith(".zip"):
+                  subprocess.run(["unzip", "-q", "-o", dst, "-d", os.path.dirname(dst)], check=True); os.remove(dst)
+          PY
+          find /mnt/citic/videos -type f | head -40; du -sh /mnt/citic/videos
+          for f in $(find /mnt/citic/videos -type f \( -name "*.mp4" -o -name "*.mkv" -o -name "*.avi" \) | head -10); do
+            echo "$f"; ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate,nb_frames:format=duration -of compact "$f"; done
+      - name: Download models (official sources)
+        run: python download_models.py --all
+      - name: Inference with the real models on real CCTV (every 10th frame, 5 cameras)
+        if: ${{ !inputs.citic_rtsp_only }}
+        run: |
+          python benchmarks/citic.py infer --videos /mnt/citic/videos --meta /mnt/citic/meta --captures 1 2 3 \
+            --presets lightweight balanced crowded --step 10
+          python benchmarks/citic.py evaluate --meta /mnt/citic/meta --out results/citic
+      - name: Live RTSP replay of the real CCTV recordings (25 fps), real models
+        run: |
+          vids=""; for c in HallWide HallSeg PC PF Showroom; do v=$(find /mnt/citic/videos -path "*capture1*" -iname "*$c*" \( -name "*.mp4" -o -name "*.mkv" -o -name "*.avi" \) | head -1); vids="$vids $v"; done
+          echo "videos: $vids"
+          python benchmarks/rtsp_suite.py --videos $vids --mediamtx "./mediamtx mediamtx.yml" --presets lightweight balanced crowded \
+            --seconds 60 --max-cams 8 --footage "CITIC-MTMC capture 1: 5 real indoor CCTV cameras (Dahua, AXIS, ieGeek), 25 fps." --out results/rtsp_citic
+          python benchmarks/plots.py --rtsp results/rtsp_citic/rtsp_results.json --out results/figures_citic
+      - name: Aggregate results into the log (artifact storage is not reachable from the analysis workspace)
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - --exclude='*.png' results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-citic-aggregate
+          path: results/
+          retention-days: 14
+
+  # ---------------------------------------------------------------- round 6: 1 / 2 / 3 cameras
+  deploy-wt-infer:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [lightweight, balanced, crowded, "lightweight+tiles", "crowded+tiles"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt matplotlib==3.11.2
+      - run: python download_models.py --all
+      - name: WILDTRACK (research benchmarking only; never committed)
+        run: |
+          sudo mkdir -p /mnt/wt && sudo chown $USER /mnt/wt && cd /mnt/wt
+          url=http://documents.epfl.ch/groups/c/cv/cvlab-unit/www/data/Wildtrack/Wildtrack_dataset_full.zip
+          for i in $(seq 1 15); do curl -sSL --retry 3 -C - -o wt.zip "$url" && break; sleep 5; done
+          python3 $GITHUB_WORKSPACE/benchmarks/fix_zip_extract.py wt.zip . annotations_positions/ calibrations/ Image_subsets/ && rm wt.zip
+          echo "WT_ROOT=/mnt/wt/$(find . -maxdepth 3 -type d -name annotations_positions | head -1 | xargs dirname)" >> $GITHUB_ENV
+      - name: Real-model inference, one variant
+        run: python benchmarks/wildtrack.py infer --root "$WT_ROOT" --presets "${{ matrix.variant }}" --step 2 --cache cache_wt
+      - name: Keep detections for the evaluation job (workflow artifact only, 3 days, never committed)
+        run: echo "VNAME=$(echo '${{ matrix.variant }}' | tr '+' '_')" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deploy-wt-${{ env.VNAME }}
+          path: cache_wt/
+          retention-days: 3
+
+  deploy-citic-infer:
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [lightweight, balanced, crowded, "lightweight+tiles", "crowded+tiles"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt matplotlib==3.11.2
+      - run: python download_models.py --all
+      - name: CITIC-MTMC (CC BY-NC-SA 4.0; never committed)
+        run: |
+          sudo mkdir -p /mnt/citic && sudo chown $USER /mnt/citic
+          git clone -q --depth 1 https://github.com/GTEC-UDC/citic-mtmc-dataset /mnt/citic/meta
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.request
+          rec = json.load(urllib.request.urlopen("https://zenodo.org/api/records/17512043", timeout=60))
+          for f in rec["files"]:
+              dst = os.path.join("/mnt/citic/videos", f["key"]); os.makedirs(os.path.dirname(dst), exist_ok=True)
+              subprocess.run(["curl", "-sSL", "--retry", "5", "-C", "-", "-o", dst, f["links"]["self"]], check=True)
+              if dst.endswith(".zip"):
+                  subprocess.run(["unzip", "-q", "-o", dst, "-d", os.path.dirname(dst)], check=True); os.remove(dst)
+          PY
+      - name: Real-model inference on the two overlapping hall CCTV cameras, one variant
+        run: |
+          python benchmarks/citic.py infer --videos /mnt/citic/videos --meta /mnt/citic/meta --captures 1 2 3 \
+            --cams HallWide HallSeg --presets "${{ matrix.variant }}" --step 10 --cache cache_citic
+          echo "VNAME=$(echo '${{ matrix.variant }}' | tr '+' '_')" >> $GITHUB_ENV
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deploy-citic-${{ env.VNAME }}
+          path: cache_citic/
+          retention-days: 3
+
+  deploy-evaluate:
+    if: always() && github.event_name == 'workflow_dispatch' && (inputs.deploy_benchmark || inputs.deploy_eval_run_id != '')
+    needs: [deploy-wt-infer, deploy-citic-infer]
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt matplotlib==3.11.2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "deploy-wt-*"
+          path: cache_wt
+          merge-multiple: true
+          run-id: ${{ inputs.deploy_eval_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "deploy-citic-*"
+          path: cache_citic
+          merge-multiple: true
+          run-id: ${{ inputs.deploy_eval_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: WILDTRACK annotations and calibration only (no images needed)
+        run: |
+          sudo mkdir -p /mnt/wt && sudo chown $USER /mnt/wt && cd /mnt/wt
+          url=http://documents.epfl.ch/groups/c/cv/cvlab-unit/www/data/Wildtrack/Wildtrack_dataset_full.zip
+          for i in $(seq 1 15); do curl -sSL --retry 3 -C - -o wt.zip "$url" && break; sleep 5; done
+          python3 $GITHUB_WORKSPACE/benchmarks/fix_zip_extract.py wt.zip . annotations_positions/ calibrations/ && rm wt.zip
+          echo "WT_ROOT=/mnt/wt/$(find . -maxdepth 3 -type d -name annotations_positions | head -1 | xargs dirname)" >> $GITHUB_ENV
+          git clone -q --depth 1 https://github.com/GTEC-UDC/citic-mtmc-dataset /mnt/wt/citic_meta
+      - name: Evaluate every 1/2/3-camera combination (dev-tuned, test-reported)
+        run: |
+          ls cache_wt cache_citic
+          python benchmarks/deploy_eval.py --dataset citic --meta /mnt/wt/citic_meta --cache cache_citic --out results/deploy || true
+          python benchmarks/deploy_eval.py --dataset wildtrack --root "$WT_ROOT" --cache cache_wt --out results/deploy
+      - name: Aggregate results into the log (artifact storage is not reachable from the analysis workspace)
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - --exclude='*.png' results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"
+
+  # ---------------------------------------------------------------- round 8: real classroom video (OUC-CGE)
+  bench-ouc:
+    if: github.event_name == 'workflow_dispatch' && inputs.ouc_benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: OUC-CGE file listing, licence and sample download from OSF
+        run: |
+          mkdir -p results/ouc && sudo mkdir -p /mnt/ouc && sudo chown $USER /mnt/ouc
+          python benchmarks/osf_fetch.py --node brd2c --dest /mnt/ouc --listing results/ouc/osf_listing.json \
+            --archives 'sample\.zip' 'low-3028\(2001' 'mid-2041\(1-500' 'high-2636\(2191' \
+            --keep-per-level "${{ inputs.ouc_clips_per_level }}"
+          find /mnt/ouc -type f | head -30; du -sh /mnt/ouc || true
+          for f in $(find /mnt/ouc -type f \( -iname "*.mp4" -o -iname "*.avi" -o -iname "*.mov" \) | head -5); do
+            echo "$f"; ffprobe -v error -show_entries stream=codec_name,width,height,r_frame_rate:format=duration -of compact "$f"; done
+      - name: Download models (official sources)
+        if: ${{ inputs.ouc_clips_per_level != '0' }}
+        run: python download_models.py --all
+      - name: Real models on real classroom clips
+        if: ${{ inputs.ouc_clips_per_level != '0' }}
+        run: |
+          python benchmarks/classroom_video.py --root /mnt/ouc --presets lightweight balanced crowded \
+            --step 10 --out results/ouc
+      - name: Aggregate results into the log
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"
+
+  # ---------------------------------------------------------------- round 8: Kaggle classroom datasets
+  bench-kaggle:
+    if: github.event_name == 'workflow_dispatch' && inputs.kaggle_benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt kaggle
+      - name: Check the Kaggle secrets exist (values are never printed)
+        run: |
+          if [ -z "$KAGGLE_USERNAME" ] || [ -z "$KAGGLE_KEY" ]; then
+            echo "BLOCKER: add repository secrets KAGGLE_USERNAME and KAGGLE_KEY (Settings > Secrets and variables > Actions)"; exit 1; fi
+      - name: Search Kaggle for classroom datasets (names, sizes, licences)
+        run: |
+          mkdir -p results/kaggle
+          for q in "classroom students" "classroom head count" "student behavior detection" "SCUT-HEAD" "classroom detection"; do
+            echo "== $q"; kaggle datasets list -s "$q" --csv | head -20 | tee -a results/kaggle/search.csv; done
+      - name: Download, licence check, layout
+        if: ${{ !inputs.kaggle_search_only }}
+        run: |
+          sudo mkdir -p /mnt/kaggle && sudo chown $USER /mnt/kaggle
+          for slug in ${{ inputs.kaggle_datasets }}; do
+            d=/mnt/kaggle/$(echo $slug | tr '/' '_'); mkdir -p $d/meta
+            kaggle datasets metadata -p $d/meta $slug && python -c "import json,sys; m=json.load(open('$d/meta/dataset-metadata.json')); print('$slug', 'licence:', [l.get('name') for l in m.get('licenses',[])])" | tee -a results/kaggle/licences.txt
+            kaggle datasets download -d $slug -p $d/data --unzip -q || echo "download failed: $slug"
+            echo "$slug: jpg=$(find $d/data -iname '*.jp*g' -o -iname '*.png' | wc -l) txt=$(find $d/data -name '*.txt' | wc -l) xml=$(find $d/data -name '*.xml' | wc -l) csv=$(find $d/data -name '*.csv' | wc -l)" | tee -a results/kaggle/layout.txt
+            find $d/data -maxdepth 3 -type d | head -20
+            find $d/data -name '*.csv' | head -3 | while read f; do echo "--- $f"; head -5 "$f"; done
+            find $d/data -name '*.yaml' | head -2 | while read f; do echo "--- $f"; cat "$f"; done
+          done
+      - name: Download models (official sources)
+        if: ${{ !inputs.kaggle_search_only }}
+        run: python download_models.py --all
+      - name: Real models on each Kaggle dataset
+        if: ${{ !inputs.kaggle_search_only }}
+        run: |
+          for slug in ${{ inputs.kaggle_datasets }}; do
+            name=$(echo $slug | tr '/' '_'); d=/mnt/kaggle/$name/data
+            if find $d -name '*.csv' | xargs -r grep -qil 'count\|people'; then mode="--counts-csv"
+            elif [ $(find $d -name 'JPEGImages' | wc -l) -gt 0 ]; then mode="--label-kind head --exhaustive"
+            else mode=""; fi
+            echo "== $slug mode: $mode"
+            python benchmarks/classroom_images.py --root $d $mode --max-images 600 --dataset-name $name \
+              --presets lightweight balanced crowded --out results/kaggle || echo "run failed: $slug"
+          done
+      - name: Aggregate results into the log
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"

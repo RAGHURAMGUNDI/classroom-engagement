@@ -1,0 +1,14 @@
+scenario,recall,duplicates_per_100,false_per_100,count_bias,count_mae,loc_err_median_m,loc_err_p90_m,posture_agreement,hand_agreement,hand_recall,true_in_view
+"1 camera, 6x6",1.0,0.045,0.0,-0.005,0.005,0.03,0.085,1.0,1.0,1.0,36.0
+"2 cameras, ideal",1.0,0.035,0.02,0.02,0.02,0.031,0.085,1.0,1.0,1.0,36.0
+"2 cameras, calibration error 5 px",1.0,0.055,0.0,0.02,0.02,0.118,0.309,1.0,1.0,1.0,36.0
+"2 cameras, calibration error 15 px",0.901,6.73,10.215,2.555,2.555,0.355,0.736,0.991,0.999,1.0,36.0
+"2 cameras, calibration error 30 px",0.726,20.755,22.745,5.825,5.825,0.471,0.76,0.903,0.998,0.637,36.0
+"2 cameras, calibration error 15 px, only 4 points",0.862,6.745,14.175,2.555,2.555,0.379,0.722,0.972,0.998,0.808,36.0
+"2 cameras, side camera 1.5 s late, NOT corrected",1.0,0.055,0.015,0.02,0.02,0.03,0.085,1.0,1.0,1.0,36.0
+"2 cameras, side camera 1.5 s late, corrected",1.0,0.04,0.0,0.005,0.005,0.03,0.085,1.0,0.999,1.0,36.0
+"2 cameras, jitter 0-0.5 s (fps mismatch)",1.0,0.04,0.0,0.0,0.005,0.03,0.085,1.0,0.999,1.0,36.0
+"2 cameras, side camera sees 60% of room",1.0,0.035,0.02,0.02,0.02,0.031,0.085,1.0,1.0,1.0,36.0
+"1 camera, dense 10x9, heavy occlusion",0.945,0.03,0.0,-4.94,4.94,0.029,0.081,1.0,1.0,1.0,90.0
+"2 cameras, dense 10x9, heavy occlusion",0.998,0.05,0.015,-0.07,0.115,0.029,0.078,1.0,1.0,1.0,90.0
+"2 cameras, dense + 15 px + 1.5 s uncorrected",0.887,16.345,2.6,6.845,6.845,0.267,0.481,0.944,0.997,0.67,90.0

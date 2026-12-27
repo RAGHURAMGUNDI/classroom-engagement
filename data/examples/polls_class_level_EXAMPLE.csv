@@ -1,0 +1,4 @@
+session_id,item,n_responses,pct_correct,mean_score
+1,quiz_q1,42,71.4,
+1,quiz_q2,40,55.0,
+1,exit_poll_clarity,38,,3.9

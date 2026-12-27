@@ -1,0 +1,90 @@
+# EXAMPLE two-camera setup for a 10 m x 12 m classroom (8 rows x 8 seats).
+# The camera addresses and calibration numbers are EXAMPLES made from a camera model,
+# not measurements of any IIT Bombay room. Replace them with your own:
+#   python calibrate_camera.py --input <camera>   (prints the room_points block)
+# Use:  python process_video.py --config <a copy of config.yaml with this merged in>
+cameras:
+- input: rtsp://10.0.0.21:554/stream1
+  role: front
+  room_points:
+    image:
+    - - 506.3
+      - 758.6
+    - - 1414.7
+      - 755.4
+    - - 678.5
+      - 574.5
+    - - 1242.1
+      - 574.7
+    - - 755.1
+      - 491.3
+    - - 1165.4
+      - 491.7
+    - - 958.9
+      - 644.0
+    - - 959.3
+      - 526.7
+    room:
+    - - 2.0
+      - 4.0
+    - - 8.0
+      - 4.0
+    - - 2.0
+      - 7.0
+    - - 8.0
+      - 7.0
+    - - 2.0
+      - 10.0
+    - - 8.0
+      - 10.0
+    - - 5.0
+      - 5.5
+    - - 5.0
+      - 8.5
+- input: rtsp://10.0.0.22:554/stream1
+  role: aux
+  room_points:
+    image:
+    - - 1019.5
+      - 479.8
+    - - 623.0
+      - 574.8
+    - - 1182.5
+      - 527.3
+    - - 741.1
+      - 693.4
+    - - 1443.4
+      - 602.1
+    - - 1004.5
+      - 960.9
+    - - 928.1
+      - 549.7
+    - - 1138.3
+      - 641.6
+    room:
+    - - 2.0
+      - 4.0
+    - - 8.0
+      - 4.0
+    - - 2.0
+      - 7.0
+    - - 8.0
+      - 7.0
+    - - 2.0
+      - 10.0
+    - - 8.0
+      - 10.0
+    - - 5.0
+      - 5.5
+    - - 5.0
+      - 8.5
+privacy:
+  approved_camera_hosts:
+  - 10.0.0.21
+  - 10.0.0.22
+room:
+  width_m: 10.0
+  depth_m: 12.0
+  front_until_m: 4.5
+  middle_until_m: 8.0
+  calibration_pixel_sigma: 3.0

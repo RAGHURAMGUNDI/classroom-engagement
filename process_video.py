@@ -30,6 +30,9 @@ def main():
     ap.add_argument("--preview", action="store_true", help="show a live window (never saved)")
     ap.add_argument("--demo", action="store_true", help="simulated 45-minute class for trying the dashboard")
     ap.add_argument("--demo-cameras", type=int, default=1, choices=[1, 2], help="simulated cameras (2 = fusion)")
+    ap.add_argument("--demo-multimodal", action="store_true",
+                    help="simulated class WITH simulated audio, teacher consent, simulated observer annotations "
+                         "and a post-lecture report (demo of the multimodal and teaching-strategy features)")
     args = ap.parse_args()
 
     over = {"source": {}, "model": {}}
@@ -46,14 +49,29 @@ def main():
     if args.device:
         over["model"]["device"] = args.device
 
-    if args.demo:
+    if args.demo or args.demo_multimodal:
         minutes = args.max_minutes or 45
         demo_over, sim = demo_setup(minutes, args.demo_cameras)
         if args.label:
             demo_over["source"]["label"] = args.label
+        sim_audio = None
+        if args.demo_multimodal:
+            from ceapp.audio.simaudio import SimAudio
+            from ceapp.config import project_path
+            ann = project_path("outputs") / "demo_annotations.csv"
+            ann.parent.mkdir(exist_ok=True)
+            names = {"lecture": "presentation", "qa": "questioning", "discussion": "group_discussion",
+                     "individual_work": "independent_problem_solving"}
+            ann.write_text("start_s,end_s,activity\n" + "".join(
+                f"{a},{b},{names.get(p, 'transition')}\n" for a, b, p in sim.schedule if a < minutes * 60))
+            demo_over["source"]["label"] = "DEMO - simulated class with simulated audio (not real data)"
+            demo_over["audio"] = {"enabled": True, "approved": True}
+            demo_over["teacher"] = dict(demo_over["teacher"], consent=True)
+            demo_over["strategy"] = {"annotations_csv": str(ann), "auto_report": True}
+            sim_audio = SimAudio(sim, seed=1)
         cfg = load_config(args.config, merge(over, demo_over))
         frames = synthetic_source(minutes, fps=cfg["sampling"]["max_fps"], cameras=args.demo_cameras)
-        sid = run(cfg, frames=frames, source_kind="simulated", sim=sim)
+        sid = run(cfg, frames=frames, source_kind="simulated", sim=sim, sim_audio=sim_audio)
     else:
         cfg = load_config(args.config, over)
         sid = run(cfg, preview=args.preview)
