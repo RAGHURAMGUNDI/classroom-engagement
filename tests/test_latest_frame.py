@@ -33,14 +33,18 @@ def test_slow_consumer_gets_newest_frame_and_skips_old_ones():
     cam = FakeLiveCam(fps=200)
     cap = LatestFrameCapture(cam)
     try:
-        ok, _ = cap.read()
+        ok, first = cap.read()
         assert ok
-        time.sleep(0.25)                     # "slow inference": ~50 frames arrive meanwhile
+        time.sleep(0.25)                     # "slow inference": many frames arrive meanwhile
         ok, fr = cap.read()
         assert ok
         produced = cam.i
+        arrived = int(fr[0, 0]) - int(first[0, 0])
+        # Count what the camera really produced: sleep() granularity differs between runners
+        # (the macOS CI VM delivered 15-19 frames in 0.25 s instead of ~50).
+        assert arrived >= 5
         assert produced - int(fr[0, 0]) <= 3  # we got (nearly) the newest frame
-        assert cap.skipped >= 20             # old frames were dropped, not queued
+        assert cap.skipped >= arrived - 2    # the frames in between were dropped, not queued
     finally:
         cap.release()
 
