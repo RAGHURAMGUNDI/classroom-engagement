@@ -27,6 +27,7 @@ echo "== Creating a private Python environment in .venv =="
 source .venv/bin/activate
 python -m pip install --upgrade pip -q
 pip install -r requirements.txt
+pip install -e . --no-deps -q       # adds the run-class command
 
 echo
 echo "== Downloading the pose model (only step that needs internet) =="
@@ -39,5 +40,7 @@ python -m pytest -q
 echo
 echo "Setup complete. Next:"
 echo "  source .venv/bin/activate"
+echo "  ./run_class.sh --check-only --camera 0   # check webcam, config and model"
+echo "  ./run_class.sh --camera 0                # start a live class (Ctrl+C to end)"
 echo "  python process_video.py --demo          # simulated class, to try the dashboard"
 echo "  ./run_dashboard.sh                      # opens http://127.0.0.1:8501"

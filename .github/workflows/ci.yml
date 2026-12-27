@@ -98,6 +98,12 @@ jobs:
         run: python -m pytest -q --durations=10
       - name: Model I/O contract with stand-in ONNX files (real rtmlib + ONNX Runtime code path)
         run: python verify_pose_backend.py --contract-only --all --repeats 2
+      - name: One-command start installs and runs its checks (no models here, so a FAIL exit 2 is expected)
+        run: |
+          pip install -e . --no-deps
+          run-class --help > /dev/null
+          set +e; run-class --check-only --no-dashboard --camera data/no_such_video.mp4; rc=$?; set -e
+          test "$rc" = "2"
 
   privacy:
     runs-on: ubuntu-24.04

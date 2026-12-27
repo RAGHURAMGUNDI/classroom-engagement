@@ -47,3 +47,7 @@ __pycache__/
 !data/examples/**
 !data/simulated/
 !data/simulated/**
+
+# pip install -e .
+*.egg-info/
+build/
