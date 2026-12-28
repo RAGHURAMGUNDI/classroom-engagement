@@ -84,17 +84,24 @@ class LatestFrameCapture:
             self._ended = True
 
     def _loop(self):
-        while not self._stop:
-            ok, fr = self._cap.read()
-            with self._cond:
-                if not ok:
-                    self._ended = True
+        try:
+            while not self._stop:
+                ok, fr = self._cap.read()
+                with self._cond:
+                    if not ok:
+                        return
+                    if self._seq > self._given:
+                        self.skipped += 1
+                    self._frame, self._seq, self._arrived = fr, self._seq + 1, self._clock()
                     self._cond.notify_all()
-                    return
-                if self._seq > self._given:
-                    self.skipped += 1
-                self._frame, self._seq, self._arrived = fr, self._seq + 1, self._clock()
+        finally:
+            with self._cond:
+                self._ended = True
                 self._cond.notify_all()
+            # The reader thread owns the capture and is the only one that releases it: releasing it
+            # from another thread while read() runs left the thread stuck in native code, and the
+            # process aborted at exit ("FATAL: exception not rethrown", live test 2026-12-28).
+            self._cap.release()
 
     def isOpened(self):
         return self._cap.isOpened() and not self._ended
@@ -123,13 +130,19 @@ class LatestFrameCapture:
     def get(self, prop):
         return self._cap.get(prop)
 
-    def release(self):
+    def release(self, wait_s: float = 5.0):
+        """Stop reading. The background thread releases the camera itself after its current read;
+        this waits up to wait_s for that (a live stream delivers the next frame within a fraction of
+        a second; a dead one is released when its read times out)."""
         self._stop = True
-        try:
+        if self._thread.is_alive():
+            self._thread.join(timeout=wait_s)
+        elif not self._thread.ident:          # never started (camera did not open)
             self._cap.release()
-        finally:
-            if self._thread.is_alive():
-                self._thread.join(timeout=2.0)
+
+    @property
+    def reader_alive(self) -> bool:
+        return self._thread.is_alive()
 
 
 def _open_one(src, latest_frame: bool = True):

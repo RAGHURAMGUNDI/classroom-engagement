@@ -100,3 +100,42 @@ def test_frame_age_uses_the_given_clock():
         assert cap.stats()["received"] == 1 and cap.stats()["skipped"] == 0
     finally:
         cap.release()
+
+
+class SlowReadCam(FakeLiveCam):
+    """Flags a release() that happens while read() is still running in another thread."""
+
+    def __init__(self):
+        super().__init__(fps=20)
+        self.reading = False
+        self.released_during_read = False
+
+    def read(self):
+        self.reading = True
+        try:
+            return super().read()
+        finally:
+            self.reading = False
+
+    def release(self):
+        self.released_during_read |= self.reading
+        super().release()
+
+
+def test_release_never_races_the_reader_thread_and_the_thread_ends():
+    for _ in range(20):
+        cam = SlowReadCam()
+        cap = LatestFrameCapture(cam)
+        assert cap.read()[0]
+        cap.release()
+        assert not cap.reader_alive            # nothing left running in native code at exit
+        assert cam.released and not cam.released_during_read
+
+
+def test_release_of_a_camera_that_never_opened():
+    cam = FakeLiveCam()
+    cam.released = True                          # isOpened() is False: no thread is started
+    cap = LatestFrameCapture(cam)
+    assert cap.read() == (False, None)
+    cap.release()
+    assert not cap.reader_alive
