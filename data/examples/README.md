@@ -12,3 +12,4 @@
 | `teaching_events.csv` | strategy analytics | Timed teaching events. |
 | `polls_class_level_EXAMPLE.csv` | `read_polls` | Class-level poll/quiz results only; rows with fewer than 5 responses are rejected. |
 | `observer_snapshots_TEMPLATE.csv`, `observer_events_TEMPLATE.csv` | `evaluate_real_video.py` | Blank sheets for human observers (see `docs/annotation_guidelines.md`). |
+| `observer_class_test_TEMPLATE.csv` | `compare_observer.py` | Class-test observer sheet: one row per 5-minute slot (`minute` since session start, `n_present`, `n_visible`, `n_head_down`). Counts only; any other column (names, notes) is refused. |

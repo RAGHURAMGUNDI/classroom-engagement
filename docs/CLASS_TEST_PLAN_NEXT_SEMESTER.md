@@ -38,8 +38,11 @@ It does not measure attention, engagement or learning.
 ## 3. Human reference (what we compare against)
 
 - One observer at the back, every 5 minutes: number of students present in the room, number visible to the
-  camera(s), rough count with head down. Template: `data/examples/` observer templates.
+  camera(s), rough count with head down. Template: `data/examples/observer_class_test_TEMPLATE.csv`
+  (`minute` = minutes since the session started, `n_present`, `n_visible`, `n_head_down`).
 - The observer never records names. Only counts per 5-minute slot.
+- After the lecture: `python compare_observer.py --sheet <sheet.csv> --session <N>` fills the
+  visible-student row of the table below (median absolute error as % of class size, PASS or MISSED).
 
 ## 4. What is measured and the pass mark
 
