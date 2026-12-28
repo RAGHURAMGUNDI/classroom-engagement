@@ -198,6 +198,9 @@ def app(config: str, out: str, limit_s: float) -> int:
                     which_cam.clear()
                     which_cam.update({id(f): i for i, f in enumerate(frames) if f is not None})
                     yield t, frames
+
+            def close(self):          # the pipeline closes its source at the end; pass that on
+                it.close()
         return Tagged(), kind
     pipeline.open_sources = sources
     orig_build = pipeline.build_pose
