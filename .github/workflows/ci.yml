@@ -41,6 +41,14 @@ on:
         description: "Only the EPFL indoor benchmark + live RTSP replay"
         type: boolean
         default: false
+      live_e2e:
+        description: "End-to-end live test: 2 real CCTV recordings (CITIC-MTMC) as live RTSP cameras, app runs with the newest-frame reader"
+        type: boolean
+        default: false
+      live_minutes:
+        description: "Live test length in minutes"
+        type: string
+        default: "10"
       ouc_benchmark:
         description: "OUC-CGE real classroom videos (CC BY 4.0, OSF brd2c): run the models, no ground-truth boxes"
         type: boolean
@@ -406,6 +414,59 @@ jobs:
         if: always()
         with:
           name: bench-citic-aggregate
+          path: results/
+          retention-days: 14
+
+  live-e2e:
+    if: github.event_name == 'workflow_dispatch' && inputs.live_e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: FFmpeg and MediaMTX
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          url=$(curl -sSL -H "Authorization: Bearer ${{ github.token }}" https://api.github.com/repos/bluenviron/mediamtx/releases/latest | grep -o 'https://[^"]*linux_amd64.tar.gz' | head -1)
+          curl -sSL -o mtx.tgz "$url" && tar xzf mtx.tgz && ls -la mediamtx mediamtx.yml
+      - name: CITIC-MTMC capture 1 (CC BY-NC-SA 4.0) from Zenodo, licence recorded
+        run: |
+          mkdir -p results/live_e2e && sudo mkdir -p /mnt/citic && sudo chown $USER /mnt/citic
+          git clone -q --depth 1 https://github.com/GTEC-UDC/citic-mtmc-dataset /mnt/citic/meta
+          grep -A3 -i "^### License" /mnt/citic/meta/Readme.md | tee results/live_e2e/citic_licence.txt
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.request
+          rec = json.load(urllib.request.urlopen("https://zenodo.org/api/records/17512043", timeout=60))
+          print("title:", rec["metadata"]["title"]); print("licence:", rec["metadata"].get("license"))
+          for f in rec["files"]:
+              if "capture1" not in f["key"]:
+                  continue
+              dst = os.path.join("/mnt/citic/videos", f["key"]); os.makedirs(os.path.dirname(dst), exist_ok=True)
+              subprocess.run(["curl", "-sSL", "--retry", "5", "-C", "-", "-o", dst, f["links"]["self"]], check=True)
+              if dst.endswith(".zip"):
+                  subprocess.run(["unzip", "-q", "-o", dst, "-d", os.path.dirname(dst)], check=True); os.remove(dst)
+          PY
+          find /mnt/citic/videos -type f | head -20
+      - name: Download models (official sources)
+        run: python download_models.py --all
+      - name: Live run, 2 cameras (entrance hall, overlapping views), one 20 s camera outage mid-run
+        run: |
+          v1=$(find /mnt/citic/videos -path "*capture1*" -iname "*HallWide*" \( -name "*.mp4" -o -name "*.mkv" -o -name "*.avi" \) | head -1)
+          v2=$(find /mnt/citic/videos -path "*capture1*" -iname "*HallSeg*" \( -name "*.mp4" -o -name "*.mkv" -o -name "*.avi" \) | head -1)
+          echo "videos: $v1 $v2"
+          python benchmarks/live_e2e.py run --videos "$v1" "$v2" --mediamtx "./mediamtx mediamtx.yml" \
+            --minutes "${{ inputs.live_minutes }}" --preset lightweight --process-fps 2 --outage-at 300 --outage-s 20 \
+            --footage "CITIC-MTMC capture 1, entrance hall: Dahua 1280x720 + AXIS 720x576, 25 fps, looped" --out results/live_e2e
+      - name: Aggregate results into the log (artifact storage is not reachable from the analysis workspace)
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - results 2>/dev/null | base64 -w 0; echo; echo "AGG_END"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: live-e2e-aggregate
           path: results/
           retention-days: 14
 
