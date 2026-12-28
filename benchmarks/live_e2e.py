@@ -182,11 +182,13 @@ def app(config: str, out: str, limit_s: float) -> int:
 
     samples: List[Dict] = []
     start = [None]
+    src_state: List[Dict] = []               # open_sources' own outage counters
     which_cam: Dict[int, int] = {}           # id(frame) -> camera index, for the frames last delivered
     orig_sources = pipeline.open_sources
 
     def sources(*a, **k):
         it, kind = orig_sources(*a, **k)
+        src_state.append(it.state)
 
         class Tagged:
             state = it.state
@@ -241,8 +243,11 @@ def app(config: str, out: str, limit_s: float) -> int:
         agg["skipped_by_newest_frame_reader"] += st.get("skipped", 0)
     res = {"error": err, "session_saved": sid is not None, "wall_s": round(wall, 1),
            "minutes_saved": len(rows), "minutes": rows,
-           "readers": [dict(camera=i, reconnects=v["opened"] - 1, **{k: v[k] for k in v if k != "opened"})
+           "readers": [dict(camera=i, open_attempts=v["opened"], **{k: v[k] for k in v if k != "opened"})
                        for i, v in enumerate(per_src.values())],
+           "reconnects_per_camera": list(src_state[0].get("reconnects", [])) if src_state else None,
+           "outage_s_per_camera": [round(x, 1) for x in src_state[0].get("dropout_s", [])] if src_state else None,
+           "reader_threads_left_running": sum(1 for _, c in readers if getattr(c, "reader_alive", False)),
            "delay": summarise_delays(samples, len(cfg["cameras"]), limit_s)}
     Path(out).write_text(json.dumps(res, indent=1))
     return 0 if err is None else 1
