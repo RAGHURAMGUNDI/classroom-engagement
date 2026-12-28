@@ -877,6 +877,15 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
         st = getattr(frames, "state", None)
         if st:
             proc.camera_dropout_s = max(0.0, _outage_total(st) - dropped_before)
+        # Close the cameras now, not whenever the garbage collector gets to the source: left open,
+        # their reader threads were still inside FFmpeg when Python exited and the process aborted
+        # after the session was saved (live test 2026-12-28, exit code -6).
+        close = getattr(frames, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass
         if proc.agg.frames:
             proc.flush_minute(minute, quiet)
         summary = proc.finish()

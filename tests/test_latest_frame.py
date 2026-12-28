@@ -139,3 +139,32 @@ def test_release_of_a_camera_that_never_opened():
     assert cap.read() == (False, None)
     cap.release()
     assert not cap.reader_alive
+
+
+def test_session_end_closes_live_cameras_at_once(tmp_path):
+    """pipeline.run must release live cameras itself; leaving it to garbage collection left reader
+    threads inside FFmpeg at exit and the process aborted after saving (live test, 2026-12-28)."""
+    from ceapp import privacy
+    from ceapp.config import load_config
+    from ceapp.pipeline import open_sources, run
+    from ceapp.simulate import demo_setup
+
+    over, sim = demo_setup(1, 1, 3)
+    over["storage"] = {"database": str(tmp_path / "d.db")}
+    over["privacy"] = dict(over.get("privacy", {}), retention_days=None)
+    over["source"] = dict(over.get("source", {}), max_minutes=0.03)
+    cfg = load_config(overrides=over)
+    caps = []
+
+    def opener(src):
+        c = LatestFrameCapture(FakeLiveCam(fps=50))
+        caps.append(c)
+        return c, "stream"
+
+    frames, kind = open_sources(["live0"], opener=opener)
+    try:
+        run(cfg, frames=frames, source_kind=kind, quiet=True, sim=sim)
+    finally:
+        privacy.disable()
+    assert caps and all(not c.reader_alive for c in caps)
+    assert all(c._cap.released for c in caps)
