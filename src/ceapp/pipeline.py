@@ -60,15 +60,22 @@ class LatestFrameCapture:
     latest frame. read() waits for a frame newer than the last one returned; if none
     arrives within stall_s seconds, or the stream ends, it returns (False, None) so the
     caller's reconnect logic takes over. Frames are kept in memory only, never saved.
+
+    Counters for live-speed checks (no image content): ``received`` frames read from the
+    camera, ``skipped`` frames replaced before anyone used them, ``given`` frames handed
+    out, and ``last_age_s`` how long the frame handed out last had waited in memory.
     """
 
-    def __init__(self, cap, stall_s: float = 5.0):
+    def __init__(self, cap, stall_s: float = 5.0, clock=time.time):
         import threading
 
-        self._cap, self.stall_s = cap, stall_s
+        self._cap, self.stall_s, self._clock = cap, stall_s, clock
         self._cond = threading.Condition()
         self._frame, self._seq, self._given, self._ended = None, 0, 0, False
+        self._arrived = None              # clock() when the newest frame came in
         self.skipped = 0                  # frames dropped because processing was slower
+        self.given = 0
+        self.last_age_s = None
         self._stop = False
         self._thread = threading.Thread(target=self._loop, daemon=True)
         if cap.isOpened():
@@ -86,7 +93,7 @@ class LatestFrameCapture:
                     return
                 if self._seq > self._given:
                     self.skipped += 1
-                self._frame, self._seq = fr, self._seq + 1
+                self._frame, self._seq, self._arrived = fr, self._seq + 1, self._clock()
                 self._cond.notify_all()
 
     def isOpened(self):
@@ -99,7 +106,19 @@ class LatestFrameCapture:
             if self._seq <= self._given:                # ended with nothing new
                 return False, None
             self._given = self._seq
+            self.given += 1
+            self.last_age_s = max(0.0, self._clock() - self._arrived)
             return True, self._frame
+
+    @property
+    def received(self) -> int:
+        return self._seq
+
+    def stats(self) -> dict:
+        """Counts only (no frames): received, given, skipped and the last frame's wait in seconds."""
+        with self._cond:
+            return {"received": self._seq, "given": self.given, "skipped": self.skipped,
+                    "last_age_s": self.last_age_s}
 
     def get(self, prop):
         return self._cap.get(prop)

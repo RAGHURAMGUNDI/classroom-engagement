@@ -66,3 +66,37 @@ def test_stream_end_and_stall_report_failure():
         assert not cap.isOpened()
     finally:
         cap.release()
+
+
+def test_counters_add_up_and_report_how_long_a_frame_waited():
+    cap = LatestFrameCapture(FakeLiveCam(fps=200, n=60))
+    try:
+        got = 0
+        while True:
+            ok, _ = cap.read()
+            if not ok:
+                break
+            got += 1
+            time.sleep(0.02)                 # slower than the camera
+        st = cap.stats()
+        assert st["given"] == got >= 1
+        assert st["received"] == 60
+        # every received frame was either handed out or replaced by a newer one (at most one left over)
+        assert st["received"] - st["given"] - st["skipped"] in (0, 1)
+        assert st["skipped"] > 0
+        assert st["last_age_s"] is not None and 0.0 <= st["last_age_s"] < 1.0
+    finally:
+        cap.release()
+
+
+def test_frame_age_uses_the_given_clock():
+    now = [100.0]
+    cap = LatestFrameCapture(FakeLiveCam(fps=1000, n=1), clock=lambda: now[0])
+    try:
+        time.sleep(0.05)                     # the single frame arrives at clock 100.0
+        now[0] = 102.5                       # the app is 2.5 s late picking it up
+        ok, _ = cap.read()
+        assert ok and abs(cap.last_age_s - 2.5) < 1e-9
+        assert cap.stats()["received"] == 1 and cap.stats()["skipped"] == 0
+    finally:
+        cap.release()
