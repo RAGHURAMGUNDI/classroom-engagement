@@ -219,7 +219,8 @@ Speed on your Mac is not known yet. Measure it with a sample video and check the
 - "Head oriented to the front camera" assumes the camera sits near the board.
 - Multi-camera fusion depends on calibration quality: use 6+ floor points and check `calibration_report()`.
 - Live cameras that drop are re-opened automatically (backoff 1-10 s, session stops after
-  `source.reconnect_timeout_s`). Time-offset correction between cameras applies to recorded files only (see the roadmap).
+  `source.reconnect_timeout_s`). A 10-minute live test on 2 RTSP cameras (real CCTV recordings, CPU only) stayed
+  within 1.2 s of live, recovered a 20 s outage and exited cleanly: [docs/LIVE_E2E_TEST.md](docs/LIVE_E2E_TEST.md). Time-offset correction between cameras applies to recorded files only (see the roadmap).
 - Model weights carry training-data terms, some non-commercial ([docs/licences.md](docs/licences.md)).
 - OpenPose was not used: its licence is non-commercial only and its Caffe build often fails on new CUDA versions.
 

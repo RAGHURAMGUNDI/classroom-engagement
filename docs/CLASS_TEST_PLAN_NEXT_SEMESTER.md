@@ -56,6 +56,10 @@ It does not measure attention, engagement or learning.
 
 If a pass mark is missed we report it as missed, with the reason.
 
+Dry run of the live-speed and reliability rows (2 live RTSP cameras from real CCTV recordings, 10 min, one
+camera outage, rented 4-core CPU): delay worst 1.2 s, median 0.17-0.23 s, 0 crashes, the outage recovered.
+See [LIVE_E2E_TEST.md](LIVE_E2E_TEST.md). This is not the class test; week 1 still has to show it for 50+ minutes.
+
 ## 5. What is kept
 
 - Per-minute class aggregates in the local database (k >= 5 rule applies), observer sheets (counts only),

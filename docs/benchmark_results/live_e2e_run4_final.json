@@ -1,0 +1,282 @@
+{
+ "error": null,
+ "session_saved": true,
+ "wall_s": 604.1,
+ "minutes_saved": 10,
+ "minutes": [
+  {
+   "minute": 0,
+   "fps": 1.87,
+   "latency_ms_mean": 220.1,
+   "latency_ms_p95": 618.2,
+   "people_mean": 0.7,
+   "camera_dropout_s": 0.0
+  },
+  {
+   "minute": 1,
+   "fps": 1.92,
+   "latency_ms_mean": 127.8,
+   "latency_ms_p95": 146.1,
+   "people_mean": 0.0,
+   "camera_dropout_s": 0.0
+  },
+  {
+   "minute": 2,
+   "fps": 1.87,
+   "latency_ms_mean": 232.9,
+   "latency_ms_p95": 623.5,
+   "people_mean": 1.1,
+   "camera_dropout_s": 0.0
+  },
+  {
+   "minute": 3,
+   "fps": 1.66,
+   "latency_ms_mean": 261.0,
+   "latency_ms_p95": 658.3,
+   "people_mean": 0.6,
+   "camera_dropout_s": 0.0
+  },
+  {
+   "minute": 4,
+   "fps": 1.92,
+   "latency_ms_mean": 139.1,
+   "latency_ms_p95": 220.7,
+   "people_mean": 0.1,
+   "camera_dropout_s": 4.0
+  },
+  {
+   "minute": 5,
+   "fps": 1.85,
+   "latency_ms_mean": 171.2,
+   "latency_ms_p95": 295.2,
+   "people_mean": 0.7,
+   "camera_dropout_s": 22.3
+  },
+  {
+   "minute": 6,
+   "fps": 1.39,
+   "latency_ms_mean": 359.5,
+   "latency_ms_p95": 637.8,
+   "people_mean": 0.3,
+   "camera_dropout_s": 0.0
+  },
+  {
+   "minute": 7,
+   "fps": 1.11,
+   "latency_ms_mean": 458.6,
+   "latency_ms_p95": 606.2,
+   "people_mean": 0.6,
+   "camera_dropout_s": 0.0
+  },
+  {
+   "minute": 8,
+   "fps": 1.89,
+   "latency_ms_mean": 213.1,
+   "latency_ms_p95": 311.7,
+   "people_mean": 1.0,
+   "camera_dropout_s": 0.0
+  },
+  {
+   "minute": 9,
+   "fps": 1.89,
+   "latency_ms_mean": 172.8,
+   "latency_ms_p95": 396.9,
+   "people_mean": 0.2,
+   "camera_dropout_s": 0.0
+  }
+ ],
+ "readers": [
+  {
+   "camera": 0,
+   "open_attempts": 1,
+   "received": 15082,
+   "given": 10764,
+   "skipped_by_newest_frame_reader": 4317
+  },
+  {
+   "camera": 1,
+   "open_attempts": 7,
+   "received": 14354,
+   "given": 10134,
+   "skipped_by_newest_frame_reader": 4219
+  }
+ ],
+ "reconnects_per_camera": [
+  0,
+  1
+ ],
+ "outage_s_per_camera": [
+  0.0,
+  26.3
+ ],
+ "reader_threads_left_running": 0,
+ "delay": {
+  "limit_s": 2.0,
+  "per_camera": [
+   {
+    "camera": 0,
+    "analysed_frames": 1043,
+    "unreadable_stamps": 0,
+    "delay_s_median": 0.17,
+    "delay_s_p95": 0.211,
+    "delay_s_p99": 0.213,
+    "delay_s_max": 0.276,
+    "over_limit_frames": 0
+   },
+   {
+    "camera": 1,
+    "analysed_frames": 993,
+    "unreadable_stamps": 0,
+    "delay_s_median": 0.233,
+    "delay_s_p95": 0.45,
+    "delay_s_p99": 0.481,
+    "delay_s_max": 1.201,
+    "over_limit_frames": 0
+   }
+  ],
+  "per_minute": [
+   {
+    "minute": 0,
+    "cam0_n": 113,
+    "cam0_median_s": 0.171,
+    "cam0_max_s": 0.218,
+    "cam1_n": 113,
+    "cam1_median_s": 0.236,
+    "cam1_max_s": 0.476
+   },
+   {
+    "minute": 1,
+    "cam0_n": 115,
+    "cam0_median_s": 0.17,
+    "cam0_max_s": 0.213,
+    "cam1_n": 115,
+    "cam1_median_s": 0.224,
+    "cam1_max_s": 0.267
+   },
+   {
+    "minute": 2,
+    "cam0_n": 113,
+    "cam0_median_s": 0.171,
+    "cam0_max_s": 0.212,
+    "cam1_n": 112,
+    "cam1_median_s": 0.236,
+    "cam1_max_s": 0.513
+   },
+   {
+    "minute": 3,
+    "cam0_n": 99,
+    "cam0_median_s": 0.171,
+    "cam0_max_s": 0.276,
+    "cam1_n": 100,
+    "cam1_median_s": 0.234,
+    "cam1_max_s": 0.537
+   },
+   {
+    "minute": 4,
+    "cam0_n": 115,
+    "cam0_median_s": 0.17,
+    "cam0_max_s": 0.214,
+    "cam1_n": 108,
+    "cam1_median_s": 0.226,
+    "cam1_max_s": 0.451
+   },
+   {
+    "minute": 5,
+    "cam0_n": 111,
+    "cam0_median_s": 0.17,
+    "cam0_max_s": 0.219,
+    "cam1_n": 68,
+    "cam1_median_s": 0.259,
+    "cam1_max_s": 1.201
+   },
+   {
+    "minute": 6,
+    "cam0_n": 84,
+    "cam0_median_s": 0.171,
+    "cam0_max_s": 0.211,
+    "cam1_n": 84,
+    "cam1_median_s": 0.301,
+    "cam1_max_s": 0.475
+   },
+   {
+    "minute": 7,
+    "cam0_n": 66,
+    "cam0_median_s": 0.17,
+    "cam0_max_s": 0.21,
+    "cam1_n": 66,
+    "cam1_median_s": 0.424,
+    "cam1_max_s": 0.471
+   },
+   {
+    "minute": 8,
+    "cam0_n": 114,
+    "cam0_median_s": 0.171,
+    "cam0_max_s": 0.235,
+    "cam1_n": 114,
+    "cam1_median_s": 0.234,
+    "cam1_max_s": 0.503
+   },
+   {
+    "minute": 9,
+    "cam0_n": 113,
+    "cam0_median_s": 0.17,
+    "cam0_max_s": 0.214,
+    "cam1_n": 113,
+    "cam1_median_s": 0.229,
+    "cam1_max_s": 0.505
+   }
+  ],
+  "overall_max_s": 1.201,
+  "overall_p95_s": 0.428,
+  "stayed_under_limit": true
+ },
+ "exit_code": 0,
+ "crashed": false,
+ "streams_ready_at_start": [
+  true,
+  true
+ ],
+ "events": [
+  {
+   "t_s": 300.1,
+   "event": "camera 2 publisher stopped (simulated outage)"
+  },
+  {
+   "t_s": 320.1,
+   "event": "camera 2 publisher restarted"
+  }
+ ],
+ "setup": {
+  "minutes": 10.0,
+  "preset": "lightweight",
+  "process_fps": 2.0,
+  "cameras": 2,
+  "videos": [
+   "HallWide.mp4",
+   "HallSeg.mp4"
+  ],
+  "max_width": 1280,
+  "footage": "CITIC-MTMC capture 1, entrance hall: Dahua 1280x720 + AXIS 720x576, 25 fps, looped",
+  "outage": {
+   "at_s": 300.0,
+   "seconds": 20.0
+  }
+ },
+ "hardware": {
+  "platform": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "python": "3.12.16",
+  "machine": "x86_64",
+  "logical_cpus": 4,
+  "ram_gb": 16.8,
+  "cpu_model": "AMD EPYC 7763 64-Core Processor",
+  "gpu": "none (no nvidia-smi)",
+  "onnxruntime_version": "1.29.0",
+  "rtmlib_version": "?",
+  "cv2_version": "5.0.0",
+  "numpy_version": "2.5.3",
+  "onnxruntime_providers": [
+   "AzureExecutionProvider",
+   "CPUExecutionProvider"
+  ]
+ }
+}

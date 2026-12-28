@@ -10,6 +10,7 @@ footage. They use the app's own pose backend and fusion code. Results:
 | `epfl_lab.py infer / evaluate` | EPFL Laboratory: indoor, 4 cameras | Head counts with one camera vs fused cameras; fusion-gate sensitivity; latency |
 | `citic.py infer / evaluate` | CITIC-MTMC: real indoor CCTV, 5 cameras | Single camera vs the fused Dahua + AXIS hall pair against floor positions; latency |
 | `rtsp_suite.py` (+ `rtsp_app_run.py`) | Any recordings | Live CCTV simulation: FFmpeg `-re` → MediaMTX RTSP → the unchanged app. Covers camera-count scaling, full rate, `tc netem` delay and loss, and a camera disconnect |
+| `live_e2e.py run` | CITIC-MTMC hall pair (any recordings) | Lecture-like live run (default 10 min) on 2 RTSP cameras with a mid-run outage: delay behind live per analysed frame (publish-time bar code), frames dropped by the newest-frame reader, reconnects, crashes. CI input `live_e2e`. Report: `docs/LIVE_E2E_TEST.md` |
 | `plots.py` | Aggregate JSON | All charts in `docs/benchmark_figures/` |
 | `fix_zip_extract.py` | — | Extracts the WILDTRACK archive, whose zip offsets are broken (CRC-checked) |
 
