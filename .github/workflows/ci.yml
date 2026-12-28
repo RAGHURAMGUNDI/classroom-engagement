@@ -440,9 +440,8 @@ jobs:
           import json, os, subprocess, urllib.request
           rec = json.load(urllib.request.urlopen("https://zenodo.org/api/records/17512043", timeout=60))
           print("title:", rec["metadata"]["title"]); print("licence:", rec["metadata"].get("license"))
-          for f in rec["files"]:
-              if "capture1" not in f["key"]:
-                  continue
+          for f in rec["files"]:     # file names do not say which capture is inside; take all (as deploy-citic-infer)
+              print(f["key"], f["size"])
               dst = os.path.join("/mnt/citic/videos", f["key"]); os.makedirs(os.path.dirname(dst), exist_ok=True)
               subprocess.run(["curl", "-sSL", "--retry", "5", "-C", "-", "-o", dst, f["links"]["self"]], check=True)
               if dst.endswith(".zip"):
@@ -456,6 +455,7 @@ jobs:
           v1=$(find /mnt/citic/videos -path "*capture1*" -iname "*HallWide*" \( -name "*.mp4" -o -name "*.mkv" -o -name "*.avi" \) | head -1)
           v2=$(find /mnt/citic/videos -path "*capture1*" -iname "*HallSeg*" \( -name "*.mp4" -o -name "*.mkv" -o -name "*.avi" \) | head -1)
           echo "videos: $v1 $v2"
+          if [ -z "$v1" ] || [ -z "$v2" ]; then echo "hall videos not found"; exit 1; fi
           python benchmarks/live_e2e.py run --videos "$v1" "$v2" --mediamtx "./mediamtx mediamtx.yml" \
             --minutes "${{ inputs.live_minutes }}" --preset lightweight --process-fps 2 --outage-at 300 --outage-s 20 \
             --footage "CITIC-MTMC capture 1, entrance hall: Dahua 1280x720 + AXIS 720x576, 25 fps, looped" --out results/live_e2e

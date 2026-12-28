@@ -332,7 +332,7 @@ def run(a) -> int:
                 "hardware": hardware_report()})
     (out / "live_e2e_results.json").write_text(json.dumps(res, indent=1))
     print(json.dumps({k: v for k, v in res.items() if k not in ("minutes",)}, indent=1))
-    return 0
+    return 1 if res["crashed"] else 0
 
 
 def main(argv=None):
