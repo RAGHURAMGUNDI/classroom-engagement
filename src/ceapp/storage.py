@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     ended_at REAL,
     model TEXT,
     device TEXT,
-    settings_json TEXT
+    settings_json TEXT,
+    end_reason TEXT
 );
 CREATE TABLE IF NOT EXISTS minutes (
     session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -146,6 +147,8 @@ def connect(db_path: Path) -> sqlite3.Connection:
     for col, typ in MINUTE_COLS.items():
         if col not in have:
             con.execute(f"ALTER TABLE minutes ADD COLUMN {col} {typ}")
+    if "end_reason" not in {r[1] for r in con.execute("PRAGMA table_info(sessions)")}:
+        con.execute("ALTER TABLE sessions ADD COLUMN end_reason TEXT")
     sr = {r[1] for r in con.execute("PRAGMA table_info(strategy_responses)")}
     if sr and "detected" not in sr:
         con.execute("ALTER TABLE strategy_responses ADD COLUMN detected INTEGER")
@@ -192,8 +195,13 @@ def save_rows(con, table: str, session_id: int, rows: List[Dict]) -> None:
     con.commit()
 
 
-def end_session(con, session_id: int) -> None:
-    con.execute("UPDATE sessions SET ended_at=? WHERE id=?", (time.time(), session_id))
+END_REASONS = ("completed", "stopped_by_user", "camera_lost", "network_violation")  # or "error: <Type>"
+
+
+def end_session(con, session_id: int, reason: Optional[str] = None) -> None:
+    """Mark the session finished and say how it ended (a session with no end time was cut off:
+    the computer lost power or the process was killed)."""
+    con.execute("UPDATE sessions SET ended_at=?, end_reason=? WHERE id=?", (time.time(), reason, session_id))
     con.commit()
 
 

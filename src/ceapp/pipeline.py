@@ -221,7 +221,7 @@ def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None, re
                     now = clock()
                     if down_since[i] is not None:
                         if now - down_since[i] > reconnect_timeout_s:
-                            raise RuntimeError(f"Camera {i} has been unreachable for more than "
+                            raise CameraLost(f"Camera {i} has been unreachable for more than "
                                                f"{reconnect_timeout_s:.0f} s; stopping (data so far is saved).")
                         if now >= next_try[i] and reopen(i):
                             state["dropout_s"][i] += now - down_since[i]
@@ -266,6 +266,10 @@ def _outage_total(state) -> float:
         if since is not None:
             total += max(0.0, now - since)
     return total
+
+
+class CameraLost(RuntimeError):
+    """A live camera stayed down longer than source.reconnect_timeout_s."""
 
 
 def _skipped_total(state) -> int:
@@ -861,6 +865,9 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
     settings["min_group_size"] = cfg["privacy"]["min_group_size"]
     settings["cameras"] = len(specs)
     settings["teacher_consent"] = bool(cfg.get("teacher", {}).get("consent", False))
+    # privacy protections in force for this session (for the summary's privacy row)
+    settings["privacy_checks"] = {k: cfg["privacy"].get(k) for k in
+                                  ("audit_connections", "block_network", "require_offline")}
     sid = storage.start_session(con, cfg["source"]["label"], source_kind or "unknown", pose.name, pose.device, settings)
 
     proc = SessionProcessor(cfg, con, sid, specs)
@@ -886,6 +893,7 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
     if psutil:
         psutil.cpu_percent(interval=None)
     summary = {}
+    end_reason = "completed"
     try:
         for t, frame_list in frames:
             if t + 1e-9 < next_t:
@@ -925,8 +933,18 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
                 _show_preview(frame_list[0], *results[0], cfg)
             del frame_list  # frames are never kept or saved
     except KeyboardInterrupt:
+        end_reason = "stopped_by_user"
         if not quiet:
             print("\nStopped by user. Saving the last minute...")
+    except NetworkViolation:
+        end_reason = "network_violation"
+        raise
+    except CameraLost:
+        end_reason = "camera_lost"
+        raise
+    except BaseException as e:
+        end_reason = f"error: {type(e).__name__}"
+        raise
     finally:
         # Outage seconds of the last (partial) minute, including an outage still going on now
         # (found in the round-5 RTSP benchmark: a 20 s outage was handled but recorded as 0 s).
@@ -953,7 +971,7 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
             purge_old(out_dir, float(cfg["individual"].get("retention_days", 30)))
             if not quiet:
                 print(f"Individual posture records (consenting students only): {path}")
-        storage.end_session(con, sid)
+        storage.end_session(con, sid, end_reason)
         con.close()
         if preview:
             try:
