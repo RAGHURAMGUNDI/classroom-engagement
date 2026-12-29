@@ -160,3 +160,37 @@ def test_adaptive_fusion_keeps_confirmed_and_strong_single_views():
     assert pos == [(0.0, 0.0), (9.0, 9.0)]                 # weak single view suppressed
     out = adaptive_fuse([a, b], cam_weights=[1.0, 0.3], min_scores=[0.0, 0.0], min_support=0.5)
     assert len(out) == 1                                   # camera 1 down-weighted
+
+
+class FineClock(Clock):
+    def __call__(self):
+        self.t += 0.05
+        return self.t
+
+
+@pytest.mark.parametrize("max_wait,limit", [(3.0, 3.5), (1.0, 1.5)])
+def test_camera_back_is_picked_up_within_the_longest_retry_wait(max_wait, limit):
+    """Live test 2026-12-28: a 20 s outage was recorded as 26 s because the next retry came up to 8 s
+    after the camera was back. Retries now come at most max_retry_wait_s apart."""
+    clock = FineClock()
+    state = {"opens": 0}
+    drop_at, back_at = {}, 20.0
+
+    class Cam(FakeCap):
+        def read(self):
+            if state["opens"] == 1 and clock.t >= 5.0:      # the first connection drops at about 5 s
+                drop_at.setdefault("t", clock.t)
+                return False, None
+            return True, np.zeros((4, 4, 3), np.uint8)
+
+    def opener(s):
+        state["opens"] += 1
+        ok = state["opens"] == 1 or clock.t >= drop_at.get("t", 0) + back_at
+        return Cam(10**6, opens_ok=ok), "stream"
+
+    frames, _ = open_sources(["rtsp://192.168.1.50/s"], opener=opener, sleep=lambda x: None, clock=clock,
+                             reconnect_timeout_s=120, max_retry_wait_s=max_wait)
+    while frames.state["reconnects"][0] == 0:
+        next(frames)
+    recorded = frames.state["dropout_s"][0]
+    assert back_at <= recorded <= back_at + limit

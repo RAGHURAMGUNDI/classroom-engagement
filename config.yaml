@@ -14,9 +14,11 @@ source:
   process_fps: 2
   # Stop after this many minutes (null = run until the video ends / Ctrl+C).
   max_minutes: null
-  # Live cameras that drop are re-opened automatically (backoff 1-10 s). Stop the
-  # session only if a camera stays unreachable longer than this.
+  # Live cameras that drop are re-opened automatically (waits 1, 2, then every
+  # reconnect_max_wait_s seconds). Stop the session only if a camera stays
+  # unreachable longer than reconnect_timeout_s.
   reconnect_timeout_s: 120
+  reconnect_max_wait_s: 3
 
 model:
   # "rtmlib" = real pose model (RTMPose / RTMO, runs locally via ONNX Runtime)

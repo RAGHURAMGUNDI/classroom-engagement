@@ -46,7 +46,7 @@ Run 4, AMD EPYC 7763, `live_e2e_run4_final.json`:
   (1.39 and 1.11, mean model time 360-460 ms per step) on this machine, but the worst delay stayed under 0.55 s in
   every minute except the reconnect minute, because the reader always hands over the newest frame instead of queueing old ones.
 - The 20 s outage was recorded as 26.3 s: after the camera came back, the app's next retry came up to 8 s later
-  (retry wait doubles 1, 2, 4, 8 s). Worth shortening the longest wait before the class test.
+  (retry wait doubles 1, 2, 4, 8 s). Changed on Dec 29: retries now come at most 3 s apart (`source.reconnect_max_wait_s`); a unit test with the same 20 s outage records 20-23.5 s instead of 26.2 s. Not yet re-run live.
 - The same run on an Intel Xeon 6975P-C (runs 1 and 3) analysed 1.92 frames per second with a worst delay of
   1.13-1.16 s, also at the reconnect.
 

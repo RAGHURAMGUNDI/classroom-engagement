@@ -161,7 +161,7 @@ def _open_one(src, latest_frame: bool = True):
 
 
 def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None, reconnect_timeout_s: float = 120.0,
-                 opener=None, sleep=time.sleep, clock=time.time
+                 opener=None, sleep=time.sleep, clock=time.time, max_retry_wait_s: float = 3.0
                  ) -> Tuple[Iterator[Tuple[float, List[np.ndarray]]], str]:
     """Yield (t, [frame per camera]). Files are read in lock-step by video time.
 
@@ -170,7 +170,9 @@ def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None, re
     Measure it with estimate_camera_offsets.py. Live streams are read as they arrive
     (offset correction for live streams is not implemented yet: see collaboration/ROADMAP.md).
 
-    Live streams that drop are re-opened with exponential backoff (1, 2, 4 ... 10 s).
+    Live streams that drop are re-opened with growing waits between tries (1, 2, then every
+    max_retry_wait_s seconds, default 3). The live test on 2026-12-28 used up to 8 s and a 20 s
+    outage was recorded as 26 s: the camera was back but the next try was still seconds away.
     While a camera is down its frame is None (the pipeline treats it as "no people seen"
     and records the outage). The session stops only if a camera stays down longer than
     reconnect_timeout_s. The dropout seconds are available as gen.dropout_s.
@@ -230,7 +232,7 @@ def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None, re
                         else:
                             if now >= next_try[i]:
                                 next_try[i] = now + backoff[i]
-                                backoff[i] = min(backoff[i] * 2, 10.0)
+                                backoff[i] = min(backoff[i] * 2, max_retry_wait_s)
                             last[i] = None
                             continue
                     ok, fr = caps[i][0].read()
@@ -850,7 +852,8 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
     pose = build_pose(cfg, project_path(cfg["model"]["models_dir"]), sim)
     if frames is None:
         frames, source_kind = open_sources([s["input"] for s in specs], [s["time_offset_s"] for s in specs],
-                                           cfg["source"].get("reconnect_timeout_s", 120))
+                                           cfg["source"].get("reconnect_timeout_s", 120),
+                                           max_retry_wait_s=float(cfg["source"].get("reconnect_max_wait_s", 3.0)))
 
     con = storage.connect(project_path(cfg["storage"]["database"]))
     purged = storage.purge_older_than(con, cfg["privacy"].get("retention_days"))
