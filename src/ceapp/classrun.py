@@ -19,8 +19,10 @@ import subprocess
 import sys
 from typing import Dict, List, Optional
 
+from pathlib import Path
+
 from . import readiness
-from .config import PROJECT_ROOT
+from .config import PROJECT_ROOT, project_path
 
 DASHBOARD_PORT = 8501
 
@@ -57,6 +59,34 @@ def start_dashboard(port: int = DASHBOARD_PORT, popen=subprocess.Popen) -> Optio
     return popen(cmd, cwd=str(PROJECT_ROOT), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def write_summary(cfg: Dict, sid: int) -> Optional[Path]:
+    """Write the one-page pass-mark summary for this session next to the database
+    (outputs/reports/summary_<sid>.html). The observer row stays empty until summarize_session.py
+    is run with the observer's sheet. Never stops the shutdown: problems are printed instead."""
+    import sqlite3
+
+    from . import session_summary as ssum
+
+    db = project_path(cfg["storage"]["database"])
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            res = ssum.summarise(con, [int(sid)], k=cfg["privacy"]["min_group_size"], scan_roots=[project_path(".")])
+        finally:
+            con.close()
+        out = db.parent / "reports" / f"summary_{sid}.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(ssum.to_html(res), encoding="utf-8")
+        out.with_suffix(".md").write_text(ssum.to_markdown(res), encoding="utf-8")
+    except Exception as e:   # the session itself is already saved
+        print(f"Summary not written ({e}). Make it later with: python summarize_session.py --session {sid}")
+        return None
+    rows = ", ".join(f"{name}: {res['sessions'][0]['measures'][key]['verdict']}" for key, name, _ in ssum.MEASURES)
+    print(f"Summary: {out}\n  {rows}")
+    print(f"  Add the observer's counts: python summarize_session.py --session {sid} --sheet <observer.csv>")
+    return out
+
+
 def parse_args(argv: Optional[List[str]] = None):
     ap = argparse.ArgumentParser(prog="run_class", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -71,6 +101,8 @@ def parse_args(argv: Optional[List[str]] = None):
     ap.add_argument("--config", help="config file (default: config.yaml)")
     ap.add_argument("--check-only", action="store_true", help="run the checks and exit")
     ap.add_argument("--no-dashboard", action="store_true", help="do not start the dashboard")
+    ap.add_argument("--no-summary", action="store_true",
+                    help="do not write the one-page pass-mark summary at the end")
     ap.add_argument("--preview", action="store_true", help="show the first camera in a window (never saved)")
     ap.add_argument("--probe-timeout", type=float, default=10.0, help="seconds to wait for a camera's first frame")
     return ap.parse_args(argv)
@@ -109,6 +141,8 @@ def main(argv: Optional[List[str]] = None, opener=None, runner=None, popen=subpr
             dash.terminate()
         raise
     print(f"\nSession {sid} saved. Open it in the dashboard to review.")
+    if not args.no_summary:
+        write_summary(cfg, sid)
     if dash is not None:
         try:
             print("Dashboard still open. Press Ctrl+C again to close it.")

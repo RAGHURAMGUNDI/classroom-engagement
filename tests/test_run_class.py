@@ -204,3 +204,35 @@ def test_dashboard_bound_to_localhost_and_closed_on_failure(monkeypatch, tmp_pat
     cmd = procs[0].cmd
     assert cmd[cmd.index("--server.address") + 1] == "127.0.0.1"
     assert cmd[cmd.index("--browser.gatherUsageStats") + 1] == "false"
+
+
+def test_session_end_writes_the_one_page_summary(monkeypatch, tmp_path, capsys):
+    from pathlib import Path
+
+    from ceapp import storage
+
+    base = _ready_env(monkeypatch, tmp_path)
+
+    def runner(cfg, preview=False):
+        con = storage.connect(Path(cfg["storage"]["database"]))
+        sid = storage.start_session(con, cfg["source"]["label"], "webcam", "rtmpose-s", "cpu",
+                                    {"cameras": 1, "privacy_checks": {"audit_connections": True}})
+        storage.save_minute(con, sid, 0, {"class": {"people_mean": 20.0, "live_delay_s_max": 0.3}})
+        storage.end_session(con, sid, "stopped_by_user")
+        con.close()
+        return sid
+
+    rc = classrun.main(base + ["--camera", "0"], opener=lambda s: FakeCap(), runner=runner)
+    out = capsys.readouterr().out
+    page = tmp_path / "out" / "reports" / "summary_1.html"
+    assert rc == 0 and page.exists() and page.with_suffix(".md").exists()
+    assert "Live speed: PASS" in out and "Reliability: PASS" in out and "--sheet" in out
+
+
+def test_summary_problem_never_breaks_the_shutdown(monkeypatch, tmp_path, capsys):
+    base = _ready_env(monkeypatch, tmp_path)
+    rc = classrun.main(base + ["--camera", "0"], opener=lambda s: FakeCap(), runner=lambda cfg, preview=False: 7)
+    assert rc == 0 and "Summary not written" in capsys.readouterr().out
+    rc = classrun.main(base + ["--camera", "0", "--no-summary"], opener=lambda s: FakeCap(),
+                       runner=lambda cfg, preview=False: 7)
+    assert rc == 0 and "Summary" not in capsys.readouterr().out
