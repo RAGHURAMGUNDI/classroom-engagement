@@ -25,6 +25,9 @@ It does not measure attention, engagement or learning.
    checks pass.
 3. Leave the laptop running; the dashboard is at http://127.0.0.1:8501 on that laptop only.
 4. At the end press Ctrl+C once: the session is saved. Note the session number it prints on the observer sheet.
+   It also writes `outputs/reports/summary_<N>.html` with every row of the table in section 4 filled in except the
+   observer row, and prints the verdicts.
+5. After the lecture: `python summarize_session.py --session <N> --sheet <observer.csv>` fills the observer row too.
 
 ## 2. Sessions
 
@@ -54,6 +57,19 @@ It does not measure attention, engagement or learning.
 | Reliability | crashes, camera drops recovered | 0 crashes; every drop recovered |
 | Privacy | `netaudit` offline check, no images on disk | passes every session |
 
+How each row is filled automatically (`summarize_session.py`, from the local database):
+
+| Measure | Stored per session / minute | PASS when |
+|---|---|---|
+| Visible-student count | `people_mean` per minute + observer sheet | median abs. error <= 10 % of class size (`compare_observer.py` rule) |
+| Coverage | fused `people_mean` vs `people_best_camera` (the best single camera's count before fusion) | session mean fused >= best single camera (N/A with 1 camera) |
+| Live speed | `live_delay_s_max` / `_p95`: frame arrival in the app to pose result; `frames_skipped` | worst minute < 2 s. Camera encoding and network delay are not included; add a few hundred ms for an IP camera |
+| Reliability | session `end_reason` (completed, stopped_by_user, camera_lost, network_violation, error), `camera_reconnects`, `camera_dropout_s` | session finished, ended by itself or Ctrl+C |
+| Privacy | network audit setting, `end_reason`, small-group audit, image/video/audio files changed in the project folder during the session | audit on, no network stop, no such files, no small-group values |
+
+A row the data cannot answer is shown as NOT MEASURED with the reason (e.g. no observer sheet, a video file
+instead of live cameras), never as PASS.
+
 If a pass mark is missed we report it as missed, with the reason.
 
 Dry run of the live-speed and reliability rows (2 live RTSP cameras from real CCTV recordings, 10 min, one
@@ -70,3 +86,6 @@ See [LIVE_E2E_TEST.md](LIVE_E2E_TEST.md). This is not the class test; week 1 sti
 
 A one-page summary after weeks 2 and 5: the table in section 4 filled in, with what worked, what did not,
 and what to change.
+Make it with `python summarize_session.py --session <N> [--session <M> ...] --sheet <N>=<sheet.csv> ...`:
+one column per session, an overall verdict per row, the list of rows missed or not measured, and space to
+write what to change. Print the HTML or paste the Markdown into the email.

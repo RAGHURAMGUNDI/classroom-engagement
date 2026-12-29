@@ -111,6 +111,16 @@ it). Each problem is printed as `[FAIL]` with what to do, and nothing starts unt
 the session and the dashboard at <http://127.0.0.1:8501> (this computer only). **Ctrl+C ends the class**; the
 data so far is saved. A second Ctrl+C closes the dashboard.
 
+When the session ends, `run_class` also writes a one-page summary, `outputs/reports/summary_<N>.html`, with the
+class-test pass marks filled in from the database: 2-camera coverage, live speed (delay from frame arrival to
+result), reliability (how the session ended, camera reconnects) and privacy (network audit, no media files, no
+small-group values). Add the observer's counts-only sheet afterwards to fill the visible-student row:
+
+```bash
+python summarize_session.py --session 12 --sheet observer_week3.csv
+python summarize_session.py --session 12 --session 13 --sheet 12=wk3.csv --sheet 13=wk4.csv   # one column per session
+```
+
 | Situation | Command |
 |---|---|
 | Built-in webcam | `./run_class.sh --camera 0` |
@@ -119,6 +129,7 @@ data so far is saved. A second Ctrl+C closes the dashboard.
 | Cameras and calibration from `config.yaml` | `./run_class.sh` (no `--camera`) |
 | Fixed length | `--minutes 55` |
 | Without dashboard | `--no-dashboard` |
+| Without the end-of-session summary | `--no-summary` |
 
 `--camera` replaces the cameras in `config.yaml`, including their calibration; for calibrated 2-3 camera setups
 list them in `config.yaml` and run without `--camera`. After `pip install -e .` (done by `setup_mac.sh`) the same
@@ -186,6 +197,8 @@ SQLite (outputs/classroom.db)  ──►  local dashboard (127.0.0.1)
 | `src/ceapp/` | All the logic (pose, features, tracking, aggregation, storage, privacy) |
 | `dashboard/app.py` | Local dashboard |
 | `run_class.py` / `run_class.sh` | One-command live class: checks cameras, config, models, then starts |
+| `summarize_session.py` | One-page class-test summary: the pass-mark table filled from the database (+ observer sheet) |
+| `compare_observer.py` | Observer sheet vs app counts for one session (visible-student pass mark) |
 | `process_video.py` | Analyse a video, webcam or stream; `--demo` for simulated data |
 | `check_setup.py` | Stage-1 check on a single image |
 | `download_models.py` | One-time model download |
