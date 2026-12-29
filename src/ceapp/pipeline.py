@@ -184,9 +184,14 @@ def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None, re
         if not cap.isOpened():
             raise RuntimeError(f"Could not open video source: {s}")
     kind = caps[0][1]
-    state = {"dropout_s": [0.0] * len(caps), "reconnects": [0] * len(caps)}
+    state = {"dropout_s": [0.0] * len(caps), "reconnects": [0] * len(caps),
+             # live-speed counters (numbers only): when each camera's newest frame was handed over,
+             # how long it had waited in the newest-frame reader, and frames that reader skipped
+             "got_at": [None] * len(caps), "frame_age_s": [None] * len(caps),
+             "skipped_done": [0] * len(caps), "caps": caps}
 
     def reopen(i):
+        state["skipped_done"][i] += int(getattr(caps[i][0], "skipped", 0) or 0)
         caps[i][0].release()
         caps[i] = list(opener(inputs[i]))
         return caps[i][0].isOpened()
@@ -231,6 +236,8 @@ def open_sources(inputs: Sequence, offsets: Optional[Sequence[float]] = None, re
                     ok, fr = caps[i][0].read()
                     if ok:
                         last[i] = fr
+                        state["got_at"][i] = clock()
+                        state["frame_age_s"][i] = getattr(caps[i][0], "last_age_s", None)
                     else:                       # stream dropped: start reconnecting
                         down_since[i], next_try[i], last[i] = now, now + backoff[i], None
                 if not ok_all:
@@ -259,6 +266,26 @@ def _outage_total(state) -> float:
         if since is not None:
             total += max(0.0, now - since)
     return total
+
+
+def _skipped_total(state) -> int:
+    """Frames the newest-frame readers dropped so far (all cameras, re-opened ones included)."""
+    caps = state.get("caps") or []
+    return int(sum(state.get("skipped_done", [])) + sum(int(getattr(c[0], "skipped", 0) or 0) for c in caps))
+
+
+def _live_delays(state, results_at: float) -> List[float]:
+    """Seconds from each live camera frame's arrival in the app to its pose result: the wait in the
+    newest-frame reader plus everything after the hand-over. Camera encoding and network delay are
+    not included (they happen before the frame reaches the app). Empty for video files."""
+    out = []
+    for i, got in enumerate(state.get("got_at") or []):
+        if got is None:
+            continue
+        age = (state.get("frame_age_s") or [None] * (i + 1))[i] or 0.0
+        out.append(max(0.0, results_at - got) + float(age))
+        state["got_at"][i] = None          # each frame is counted once
+    return out
 
 
 class _SourceIter:
@@ -340,6 +367,10 @@ class SessionProcessor:
         self.zone_series: Dict[str, list] = {}
         self.zone_hidden: Dict[int, set] = {}
         self.camera_dropout_s = 0.0       # seconds of camera outage in the current minute (reconnection)
+        self.camera_reconnects = 0        # camera reconnections in the current minute
+        self.frames_skipped = 0           # frames the newest-frame reader dropped in the current minute
+        self.live_delays: List[float] = []  # s from frame arrival to pose result (live cameras only)
+        self.best_camera_people: List[int] = []  # students seen by the best single camera, per frame
         self.tracker = Tracker(cfg)
         # Round 7: consent-gated individual posture records (OFF by default; refuses to start
         # without an ethics approval reference, a consent list and a seat map).
@@ -425,6 +456,7 @@ class SessionProcessor:
         teacher = f04.pick_teacher([p for v in views for p in v], tcfg.get("region"), tcfg.get("camera", 0))
         if teacher is not None:
             views = [[p for p in v if p is not teacher] for v in views]
+        self._view_counts = [len(v) for v in views]   # for the fusion-vs-single-camera check
         multi = len(views) > 1 and all(s["h"] is not None for s in self.specs[:len(views)])
         if return_views:   # copies, because fuse() sets n_views on the views it keeps
             import copy
@@ -457,6 +489,7 @@ class SessionProcessor:
             self.events_minute.append(self.events_ext[self._ext_i][1])
             self._ext_i += 1
         self.fusion_acc.append(f02.fusion_stats(people))
+        self.best_camera_people.append(max(getattr(self, "_view_counts", None) or [0]))
         excl = cfg.get("accessibility", {}).get("exclude_regions") or []
 
         for p in people:
@@ -585,6 +618,16 @@ class SessionProcessor:
         c["cameras"] = len(self.specs)
         c["camera_dropout_s"] = round(self.camera_dropout_s, 1)
         self.camera_dropout_s = 0.0
+        # live speed and reliability for the class-test pass marks (numbers only)
+        c["camera_reconnects"] = int(self.camera_reconnects)
+        c["frames_skipped"] = int(self.frames_skipped)
+        d = self.live_delays
+        c["live_delay_s_max"] = round(float(max(d)), 3) if d else None
+        c["live_delay_s_p95"] = round(float(np.percentile(d, 95)), 3) if d else None
+        b = self.best_camera_people
+        c["people_best_camera"] = round(float(np.mean(b)), 2) if b else None
+        self.camera_reconnects = self.frames_skipped = 0
+        self.live_delays, self.best_camera_people = [], []
         if self.audio_feed is not None:
             c.update(self.audio.flush())
             if not self.audio_feed.available:
@@ -831,6 +874,15 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
     max_min = cfg["source"].get("max_minutes")
     next_t, minute, scale, tiles = 0.0, 0, 1.0, False
     dropped_before = 0.0
+    counters_before = {"reconnects": 0, "skipped": 0}
+
+    def take_counters(st):
+        """Reconnects and skipped frames since the last minute was saved."""
+        rec, skp = int(sum(st.get("reconnects", []))), _skipped_total(st)
+        proc.camera_reconnects = rec - counters_before["reconnects"]
+        proc.frames_skipped = skp - counters_before["skipped"]
+        counters_before.update(reconnects=rec, skipped=skp)
+
     if psutil:
         psutil.cpu_percent(interval=None)
     summary = {}
@@ -849,6 +901,7 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
                 if st:
                     total = _outage_total(st)
                     proc.camera_dropout_s, dropped_before = total - dropped_before, total
+                    take_counters(st)
                 proc.flush_minute(minute, quiet)
                 minute += 1
             t0 = time.perf_counter()
@@ -860,6 +913,9 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
                        if pose.name == "synthetic" else
                        pose(fr, scale=scale, tiles=tiles) for i, fr in enumerate(frame_list)]
             latency_ms = (time.perf_counter() - t0) * 1000
+            st = getattr(frames, "state", None)
+            if st and st.get("got_at"):
+                proc.live_delays.extend(_live_delays(st, st.get("clock", time.time)()))
             cls = proc.process(t, results, [(720, 1280) if fr is None else fr.shape[:2] for fr in frame_list],
                                latency_ms)
             proc.add_audio(t)
@@ -877,6 +933,7 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
         st = getattr(frames, "state", None)
         if st:
             proc.camera_dropout_s = max(0.0, _outage_total(st) - dropped_before)
+            take_counters(st)
         # Close the cameras now, not whenever the garbage collector gets to the source: left open,
         # their reader threads were still inside FFmpeg when Python exited and the process aborted
         # after the session was saved (live test 2026-12-28, exit code -6).

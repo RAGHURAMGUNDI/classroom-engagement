@@ -99,6 +99,9 @@ MINUTE_COLS: Dict[str, str] = {
     "phase": "TEXT", "phase_source": "TEXT", "phase_confidence": "REAL", "phase_consistent_pct": "REAL",
     # F2 occlusion / fusion
     "occlusion_pct": "REAL", "multi_view_pct": "REAL", "cameras": "INTEGER", "camera_dropout_s": "REAL",
+    # live speed and reliability (class test plan, section 4): numbers only
+    "camera_reconnects": "INTEGER", "frames_skipped": "INTEGER", "live_delay_s_max": "REAL",
+    "live_delay_s_p95": "REAL", "people_best_camera": "REAL",
     # F3 synchrony
     "sync_head_q": "REAL", "sync_motion_q": "REAL", "collective_transitions": "INTEGER", "sync_lag_back_s": "REAL",
     # F4 teacher

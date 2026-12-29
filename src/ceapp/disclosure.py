@@ -43,9 +43,11 @@ from typing import Dict, Iterable, List, Optional
 ALWAYS_PUBLISHED = {
     # presence counts and run metadata: not behaviour (see docs/privacy.md, residual risks)
     "n_frames", "people_mean", "people_max", "coverage_pct", "insufficient", "cameras", "camera_dropout_s",
+    "camera_reconnects", "frames_skipped", "people_best_camera",
     "audio_available", "audio_channels",
     # computer load: driven by the hardware and model, not by what people do
     "fps", "latency_ms_mean", "latency_ms_p95", "cpu_pct", "mem_mb", "gpu_pct",
+    "live_delay_s_max", "live_delay_s_p95",
     # instructor-provided phase (a schedule-given phase is kept; an inferred one is behaviour)
     "phase", "phase_source", "phase_confidence",
 }
