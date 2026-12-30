@@ -17,6 +17,7 @@ import argparse
 import datetime as _dt
 import subprocess
 import sys
+import time
 from typing import Dict, List, Optional
 
 from pathlib import Path
@@ -87,6 +88,24 @@ def write_summary(cfg: Dict, sid: int) -> Optional[Path]:
     return out
 
 
+def latest_session(cfg: Dict, since: float) -> Optional[int]:
+    """Id of the newest session started at or after `since` (the one this run created), or None."""
+    import sqlite3
+
+    db = project_path(cfg["storage"]["database"])
+    if not db.exists():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            row = con.execute("SELECT MAX(id) FROM sessions WHERE started_at >= ?", (since - 1.0,)).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    return int(row[0]) if row and row[0] is not None else None
+
+
 def parse_args(argv: Optional[List[str]] = None):
     ap = argparse.ArgumentParser(prog="run_class", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -109,11 +128,16 @@ def parse_args(argv: Optional[List[str]] = None):
 
 
 def main(argv: Optional[List[str]] = None, opener=None, runner=None, popen=subprocess.Popen) -> int:
-    """Exit codes: 0 = ok, 2 = a check failed (nothing was started)."""
+    """Exit codes: 0 = ok, 2 = a check failed (nothing was started), 3 = the session stopped early
+    (camera lost or network check; what was recorded is saved), 130 = Ctrl+C during the checks."""
     args = parse_args(argv)
     print("Checking this computer before class...")
-    checks, cfg = readiness.run_checks(args.config, build_overrides(args), opener=opener,
-                                       probe_timeout_s=args.probe_timeout)
+    try:
+        checks, cfg = readiness.run_checks(args.config, build_overrides(args), opener=opener,
+                                           probe_timeout_s=args.probe_timeout)
+    except KeyboardInterrupt:
+        print("\nStopped during the checks. Nothing was started or saved.")
+        return 130
     print(readiness.format_checks(checks))
     if not readiness.ready(checks):
         print("\nNot started: fix the FAIL lines above and run the same command again.")
@@ -134,8 +158,27 @@ def main(argv: Optional[List[str]] = None, opener=None, runner=None, popen=subpr
           "the data so far is saved.")
     if runner is None:
         from .pipeline import run as runner
+    from .pipeline import CameraLost, NetworkViolation
+    started_at = time.time()
     try:
         sid = runner(cfg, preview=args.preview)
+    except (CameraLost, NetworkViolation) as e:
+        # Expected ways for a class to stop early: say what happened in plain words, keep what was
+        # recorded and still write the summary (its reliability row records the stop).
+        if dash is not None:
+            dash.terminate()
+        sid = latest_session(cfg, started_at)
+        print(f"\nThe session stopped early: {e}")
+        if isinstance(e, CameraLost):
+            print("  Check the camera's cable/power and network, then start again with the same command "
+                  "(a new session is started; check-cameras shows whether the camera sends pictures).")
+        if sid is None:
+            print("  Nothing was recorded.")
+            return 3
+        print(f"  The minutes recorded until then are saved as session {sid}.")
+        if not args.no_summary:
+            write_summary(cfg, sid)
+        return 3
     except BaseException:
         if dash is not None:
             dash.terminate()

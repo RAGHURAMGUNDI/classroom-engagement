@@ -236,3 +236,53 @@ def test_summary_problem_never_breaks_the_shutdown(monkeypatch, tmp_path, capsys
     rc = classrun.main(base + ["--camera", "0", "--no-summary"], opener=lambda s: FakeCap(),
                        runner=lambda cfg, preview=False: 7)
     assert rc == 0 and "Summary" not in capsys.readouterr().out
+
+
+def _runner_that_stops(exc, record=True):
+    from pathlib import Path
+
+    from ceapp import storage
+
+    def runner(cfg, preview=False):
+        if record:
+            con = storage.connect(Path(cfg["storage"]["database"]))
+            sid = storage.start_session(con, cfg["source"]["label"], "webcam", "rtmpose-s", "cpu", {"cameras": 1})
+            storage.save_minute(con, sid, 0, {"class": {"people_mean": 20.0}})
+            storage.end_session(con, sid, "camera_lost")
+            con.close()
+        raise exc
+    return runner
+
+
+def test_camera_lost_is_a_plain_message_and_keeps_the_data(monkeypatch, tmp_path, capsys):
+    from ceapp.pipeline import CameraLost
+
+    base = _ready_env(monkeypatch, tmp_path)
+    rc = classrun.main(base + ["--camera", "0"], opener=lambda s: FakeCap(),
+                       runner=_runner_that_stops(CameraLost("Camera 0 has been unreachable for 120 s")))
+    out = capsys.readouterr().out
+    assert rc == 3 and "Traceback" not in out
+    assert "stopped early: Camera 0 has been unreachable" in out and "saved as session 1" in out
+    assert "check-cameras" in out and "Reliability: MISSED" in out
+    assert (tmp_path / "out" / "reports" / "summary_1.html").exists()
+
+
+def test_network_stop_before_anything_was_recorded(monkeypatch, tmp_path, capsys):
+    from ceapp.pipeline import NetworkViolation
+
+    base = _ready_env(monkeypatch, tmp_path)
+    rc = classrun.main(base + ["--camera", "0"], opener=lambda s: FakeCap(),
+                       runner=_runner_that_stops(NetworkViolation("Stopped: connection to 8.8.8.8"), record=False))
+    out = capsys.readouterr().out
+    assert rc == 3 and "Nothing was recorded" in out
+
+
+def test_ctrl_c_during_checks(monkeypatch, tmp_path, capsys):
+    base = _ready_env(monkeypatch, tmp_path)
+
+    def opener(src):
+        raise KeyboardInterrupt
+
+    started = []
+    rc = classrun.main(base + ["--camera", "0"], opener=opener, runner=lambda *a, **k: started.append(1))
+    assert rc == 130 and not started and "Nothing was started" in capsys.readouterr().out
