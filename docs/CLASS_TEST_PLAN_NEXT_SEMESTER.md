@@ -17,6 +17,9 @@ It does not measure attention, engagement or learning.
 - [ ] Dry run in the empty room with 3-5 volunteers (`docs/multicamera_test_plan.md`, scripts S1-S4).
 - [ ] Day before each session, on the class laptop with the cameras plugged in: `./run_class.sh --check-only`
       (add `--camera ...` if not using `config.yaml`). Every line must read OK before the lecture.
+      Then `check-cameras --seconds 30` (or `python check_cameras.py --seconds 30`) with the cameras in their
+      class positions: each camera must deliver at least the analysed frame rate with no long pauses, and the
+      picture must not be dark or frozen. Only these numbers are printed; nothing is saved.
 
 ## 1b. On the day
 
@@ -28,6 +31,10 @@ It does not measure attention, engagement or learning.
    It also writes `outputs/reports/summary_<N>.html` with every row of the table in section 4 filled in except the
    observer row, and prints the verdicts.
 5. After the lecture: `python summarize_session.py --session <N> --sheet <observer.csv>` fills the observer row too.
+6. If the session stops early (a camera stays down for 2 minutes, or the network check stops it), `run_class`
+   prints why and the session number; the minutes so far are kept and the summary is still written. Note the time
+   on the observer sheet, run `check-cameras`, and start again with the same command (a new session number).
+   Closing the Terminal window by mistake also saves the session (recorded as "stopped by the computer").
 
 ## 2. Sessions
 

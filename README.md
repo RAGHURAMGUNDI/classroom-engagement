@@ -131,6 +131,20 @@ python summarize_session.py --session 12 --session 13 --sheet 12=wk3.csv --sheet
 | Without dashboard | `--no-dashboard` |
 | Without the end-of-session summary | `--no-summary` |
 
+**Camera health check.** `run_class` reads one frame per camera; to see that a camera keeps sending pictures,
+run `check-cameras` (or `python check_cameras.py`), with the same `--camera` options, for example
+`check-cameras --camera 0 --camera 1 --seconds 30`. Per camera it prints the frames per second actually received,
+the longest pause between two frames, the picture size, and a warning when the picture is very dark (lens cap,
+lights off) or frozen. Frames stay in memory and are dropped at once; only the numbers are printed.
+
+**Stopping and mistakes.** Ctrl+C, closing the Terminal window and a shutdown all save the minutes recorded so far
+and mark how the session ended; a second Ctrl+C while saving is held back until the save is done. If a camera stays
+down or the network check stops the session, `run_class` prints why, the saved session number and the summary
+(exit code 3) instead of a Python traceback. Mistakes in `config.yaml` are reported in one line each: a YAML
+error with its line and column, a missing setting with its shipped value, a wrong kind of value
+(`features.head_up_ratio must be a number`), and a misspelt name as a warning with a suggestion
+(`unknown setting 'privacy.min_group_sise' is ignored. Did you mean 'privacy.min_group_size'?`).
+
 `--camera` replaces the cameras in `config.yaml`, including their calibration; for calibrated 2-3 camera setups
 list them in `config.yaml` and run without `--camera`. After `pip install -e .` (done by `setup_mac.sh`) the same
 command is also available as `run-class`. All options: `./run_class.sh --help`.
@@ -197,6 +211,7 @@ SQLite (outputs/classroom.db)  ──►  local dashboard (127.0.0.1)
 | `src/ceapp/` | All the logic (pose, features, tracking, aggregation, storage, privacy) |
 | `dashboard/app.py` | Local dashboard |
 | `run_class.py` / `run_class.sh` | One-command live class: checks cameras, config, models, then starts |
+| `check_cameras.py` (`check-cameras`) | Watches each camera for a few seconds: frames/s, pauses, dark or frozen picture |
 | `summarize_session.py` | One-page class-test summary: the pass-mark table filled from the database (+ observer sheet) |
 | `compare_observer.py` | Observer sheet vs app counts for one session (visible-student pass mark) |
 | `process_video.py` | Analyse a video, webcam or stream; `--demo` for simulated data |
