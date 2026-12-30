@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import difflib
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -19,8 +21,7 @@ class ConfigError(ValueError):
 def load_config(path: Optional[str] = None, overrides: Optional[Dict[str, Any]] = None,
                 validate: bool = True) -> Dict[str, Any]:
     cfg_path = Path(path) if path else DEFAULT_CONFIG
-    with open(cfg_path, "r", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f)
+    cfg = read_yaml(cfg_path)
     if overrides:
         cfg = merge(cfg, overrides)
     if validate:
@@ -30,6 +31,119 @@ def load_config(path: Optional[str] = None, overrides: Optional[Dict[str, Any]] 
     return cfg
 
 
+def read_yaml(cfg_path: Path) -> Dict[str, Any]:
+    """Read a config file. A YAML mistake becomes a ConfigError naming the line and column, in
+    words a teacher can act on, instead of a PyYAML traceback."""
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        text = f.read()
+    if "\t" in text:
+        line = text[:text.index("\t")].count("\n") + 1
+        raise ConfigError(f"{cfg_path.name} line {line}: a Tab character is used for indenting. "
+                          "YAML needs spaces: replace the Tab with spaces.")
+    try:
+        cfg = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        where = f" line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
+        what = getattr(e, "problem", None) or str(e).splitlines()[0]
+        raise ConfigError(f"{cfg_path.name}{where}: {what}. Check the indentation (spaces, same depth as the "
+                          "lines around it), the colon after each name, and matching quotes.") from None
+    if cfg is None:
+        raise ConfigError(f"{cfg_path.name} is empty. Copy config.yaml from the project folder and edit it.")
+    if not isinstance(cfg, dict):
+        raise ConfigError(f"{cfg_path.name} must be a list of 'name: value' settings, not a single "
+                          f"{type(cfg).__name__}.")
+    return cfg
+
+
+@lru_cache(maxsize=1)
+def _reference() -> Dict[str, Any]:
+    """The shipped config.yaml: every known setting and its expected kind of value."""
+    try:
+        with open(DEFAULT_CONFIG, "r", encoding="utf-8") as f:
+            return yaml.safe_load(f) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+
+
+def reference_config() -> Dict[str, Any]:
+    return copy.deepcopy(_reference())
+
+
+# Settings the program reads directly: missing ones would otherwise stop it with a bare KeyError.
+REQUIRED = [("source", "input"), ("source", "label"), ("source", "process_fps"),
+            ("model", "backend"), ("model", "preset"), ("model", "device"), ("model", "models_dir"),
+            ("privacy", "min_group_size"), ("privacy", "block_network"),
+            ("storage", "database"), ("zones", "back_until"), ("zones", "middle_until")]
+REQUIRED_SECTIONS_ALL_KEYS = ("features",)   # every shipped features.* setting is read directly
+
+
+def unknown_settings(file_cfg: Dict[str, Any], reference: Optional[Dict[str, Any]] = None) -> list:
+    """Names in a config FILE that the program does not know (usually typos, which would otherwise
+    be ignored silently and the default used). Returns warnings with a 'did you mean' hint."""
+    ref = _reference() if reference is None else reference
+    if not ref or not isinstance(file_cfg, dict):
+        return []
+    out = []
+    for key, val in file_cfg.items():
+        if key not in ref:
+            out.append(_unknown(str(key), list(ref)))
+            continue
+        sub_ref = ref[key]
+        if isinstance(val, dict) and isinstance(sub_ref, dict) and sub_ref:
+            for k2 in val:
+                if k2 not in sub_ref:
+                    out.append(_unknown(f"{key}.{k2}", [f"{key}.{n}" for n in sub_ref]))
+    return out
+
+
+def _unknown(name: str, known: list) -> str:
+    close = difflib.get_close_matches(name, known, n=1, cutoff=0.75)
+    hint = f" Did you mean '{close[0]}'?" if close else ""
+    return f"unknown setting '{name}' is ignored.{hint}"
+
+
+def _type_problems(cfg: Dict[str, Any], ref: Dict[str, Any]) -> list:
+    """A setting whose shipped value is a number or true/false must stay one (e.g. 'high' for
+    features.head_up_ratio would otherwise fail deep inside the pipeline)."""
+    p = []
+    for sec, sub in ref.items():
+        if not isinstance(sub, dict) or not isinstance(cfg.get(sec), dict):
+            continue
+        for k, rv in sub.items():
+            if k not in cfg[sec] or cfg[sec][k] is None or rv is None:
+                continue
+            v = cfg[sec][k]
+            if isinstance(rv, bool):
+                if not isinstance(v, bool):
+                    p.append(f"{sec}.{k} must be true or false (got {v!r})")
+            elif _num(rv) and not _num(v):
+                p.append(f"{sec}.{k} must be a number (got {v!r})")
+    return p
+
+
+def _missing(cfg: Dict[str, Any], ref: Dict[str, Any]) -> list:
+    p = []
+    for sec, key in REQUIRED:
+        if not isinstance(cfg.get(sec), dict):
+            if (sec, "missing") not in p:
+                p.append((sec, "missing"))
+        elif key not in cfg[sec]:
+            p.append((f"{sec}.{key}", "missing"))
+    for sec in REQUIRED_SECTIONS_ALL_KEYS:
+        if not isinstance(cfg.get(sec), dict):
+            p.append((sec, "missing"))
+        else:
+            p.extend((f"{sec}.{k}", "missing") for k in (ref.get(sec) or {}) if k not in cfg[sec])
+    out = []
+    for name, _ in p:
+        shipped = _dig(ref, name.split("."))
+        example = f" (shipped value: {shipped!r})" if shipped is not None and not isinstance(shipped, dict) else ""
+        kind = "section" if "." not in name else "setting"
+        out.append(f"required {kind} '{name}' is missing{example}; copy it from the project's config.yaml")
+    return out
+
+
 def _num(x) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
@@ -37,7 +151,12 @@ def _num(x) -> bool:
 def validate_config(cfg: Dict[str, Any]) -> list:
     """Return a list of human-readable problems (empty = OK). Checks what would otherwise fail
     late or silently: privacy settings, model choice, cameras, calibration, audio."""
-    p = []
+    if not isinstance(cfg, dict):
+        return ["the configuration must be a set of 'name: value' settings"]
+    ref = _reference()
+    p = _missing(cfg, ref) if ref else []
+    if p:            # later checks would only repeat the same gap
+        return p
     get = lambda *ks: _dig(cfg, ks)
     k = get("privacy", "min_group_size")
     if not (isinstance(k, int) and k >= 2):
@@ -97,7 +216,14 @@ def validate_config(cfg: Dict[str, Any]) -> list:
         for name in chans:
             if name not in ("instructor", "classroom"):
                 p.append(f"audio.channels: unknown channel '{name}' (use instructor and/or classroom)")
-    return p
+    p.extend(_type_problems(cfg, ref))   # after the specific checks, so their wording wins
+    seen, out = set(), []
+    for msg in p:            # one message per setting (a type error and a range error say the same)
+        key = msg.split()[0]
+        if key not in seen:
+            seen.add(key)
+            out.append(msg)
+    return out
 
 
 def _dig(d, keys):

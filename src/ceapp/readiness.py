@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Sequence
 
 from . import netaudit, privacy
-from .config import ConfigError, load_config, project_path
+from .config import DEFAULT_CONFIG, ConfigError, load_config, project_path, read_yaml, unknown_settings
 
 MIN_FREE_MB = 200          # the database grows by well under 1 MB per lecture; this is a wide margin
 
@@ -53,6 +53,20 @@ def check_config(path: Optional[str] = None, overrides: Optional[Dict] = None):
         return Check("Config", False, f"{name} could not be read: {e}",
                      "Check indentation and quotes near the line mentioned."), None
     return Check("Config", True, f"{name} is valid"), cfg
+
+
+def check_unknown_settings(path: Optional[str] = None) -> Optional[Check]:
+    """Warn (never block) about names in the config file the program does not know: a typo such as
+    'min_group_sise' is otherwise ignored silently and the default value used."""
+    from pathlib import Path
+    try:
+        warnings = unknown_settings(read_yaml(Path(path) if path else DEFAULT_CONFIG))
+    except (OSError, ConfigError):
+        return None
+    if not warnings:
+        return None
+    return Check("Config names", False, "; ".join(warnings),
+                 f"Fix the spelling in {path or 'config.yaml'} (or delete the line).", fatal=False)
 
 
 def check_models(cfg: Dict) -> Check:
@@ -179,6 +193,9 @@ def run_checks(config_path: Optional[str] = None, overrides: Optional[Dict] = No
     checks.append(c)
     if cfg is None:
         return checks, None
+    w = check_unknown_settings(config_path)
+    if w is not None:
+        checks.append(w)
     checks.append(check_models(cfg))
     checks.append(check_storage(cfg))
     if cfg["model"]["backend"] != "synthetic":
