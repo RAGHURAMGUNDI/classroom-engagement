@@ -21,7 +21,7 @@ from . import disclosure, observer
 
 PASS, MISSED, NOT_MEASURED, NA = "PASS", "MISSED", "NOT MEASURED", "N/A"
 DELAY_PASS_S = 2.0
-CLEAN_ENDS = ("completed", "stopped_by_user")
+CLEAN_ENDS = ("completed", "stopped_by_user", "stopped_by_system")
 # Files the app must never write. Any found that changed during the session fail the privacy row.
 MEDIA_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic",
              ".mp4", ".avi", ".mov", ".mkv", ".webm", ".h264", ".ts",
@@ -135,7 +135,8 @@ def measure_reliability(s: Dict) -> Dict:
     if reason is None:
         return {"verdict": NOT_MEASURED, "result": f"end reason not stored (older version); {drops}"}
     if reason in CLEAN_ENDS:
-        how = "ran to the end" if reason == "completed" else "stopped with Ctrl+C"
+        how = {"completed": "ran to the end", "stopped_by_user": "stopped with Ctrl+C",
+               "stopped_by_system": "stopped by the computer (Terminal closed or shutdown), data saved"}[reason]
         return {"verdict": PASS, "result": f"no crash ({how}); {drops}" + (", all recovered" if rec else "")}
     if reason == "camera_lost":
         return {"verdict": MISSED, "result": f"a camera stayed down and was not recovered; {drops}"}

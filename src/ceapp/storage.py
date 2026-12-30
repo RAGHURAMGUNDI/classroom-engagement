@@ -195,7 +195,7 @@ def save_rows(con, table: str, session_id: int, rows: List[Dict]) -> None:
     con.commit()
 
 
-END_REASONS = ("completed", "stopped_by_user", "camera_lost", "network_violation")  # or "error: <Type>"
+END_REASONS = ("completed", "stopped_by_user", "stopped_by_system", "camera_lost", "network_violation")  # or "error: <Type>"
 
 
 def end_session(con, session_id: int, reason: Optional[str] = None) -> None:

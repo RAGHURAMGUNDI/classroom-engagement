@@ -24,7 +24,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from . import disclosure, netaudit, privacy, storage
+from . import disclosure, netaudit, privacy, shutdown, storage
 from .audio.activity import AudioActivity
 from .research import multimodal as fmm
 from .aggregate import MinuteAggregator, zone_of
@@ -844,7 +844,8 @@ def run(cfg: Dict, frames=None, source_kind: Optional[str] = None, preview: bool
     monitor = netaudit.Monitor(approved_ips, cfg["privacy"].get("audit_interval_s", 1.0)) if audit_on else nullcontext()
     # The Python guard is a second line of defence only; the first is the operating system
     # (docs/offline_deployment.md).
-    with privacy.guard(cam_hosts + sorted(approved_ips), active=bool(cfg["privacy"]["block_network"])), monitor as mon:
+    with privacy.guard(cam_hosts + sorted(approved_ips), active=bool(cfg["privacy"]["block_network"])), \
+            monitor as mon, shutdown.stop_signals_as_ctrl_c():
         return _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon)
 
 
@@ -935,6 +936,10 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
             if preview:
                 _show_preview(frame_list[0], *results[0], cfg)
             del frame_list  # frames are never kept or saved
+    except shutdown.StoppedBySystem:
+        end_reason = "stopped_by_system"
+        if not quiet:
+            print("\nStopped by the computer (Terminal closed or shutting down). Saving the last minute...")
     except KeyboardInterrupt:
         end_reason = "stopped_by_user"
         if not quiet:
@@ -949,39 +954,41 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
         end_reason = f"error: {type(e).__name__}"
         raise
     finally:
-        # Outage seconds of the last (partial) minute, including an outage still going on now
-        # (found in the round-5 RTSP benchmark: a 20 s outage was handled but recorded as 0 s).
-        st = getattr(frames, "state", None)
-        if st:
-            proc.camera_dropout_s = max(0.0, _outage_total(st) - dropped_before)
-            take_counters(st)
-        # Close the cameras now, not whenever the garbage collector gets to the source: left open,
-        # their reader threads were still inside FFmpeg when Python exited and the process aborted
-        # after the session was saved (live test 2026-12-28, exit code -6).
-        close = getattr(frames, "close", None)
-        if callable(close):
-            try:
-                close()
-            except Exception:
-                pass
-        if proc.agg.frames:
-            proc.flush_minute(minute, quiet)
-        summary = proc.finish()
-        if proc.individual is not None:
-            from .individual.recorder import purge_old
-            out_dir = project_path(cfg["individual"].get("output_dir", "outputs/individual"))
-            path = proc.individual.write(out_dir, sid)
-            purge_old(out_dir, float(cfg["individual"].get("retention_days", 30)))
-            if not quiet:
-                print(f"Individual posture records (consenting students only): {path}")
-        storage.end_session(con, sid, end_reason)
-        con.close()
-        if preview:
-            try:
-                import cv2
-                cv2.destroyAllWindows()
-            except Exception:
-                pass
+        # A second Ctrl+C (or the Terminal closing) must not cut the save short.
+        with shutdown.saving(None if quiet else print):
+            # Outage seconds of the last (partial) minute, including an outage still going on now
+            # (found in the round-5 RTSP benchmark: a 20 s outage was handled but recorded as 0 s).
+            st = getattr(frames, "state", None)
+            if st:
+                proc.camera_dropout_s = max(0.0, _outage_total(st) - dropped_before)
+                take_counters(st)
+            # Close the cameras now, not whenever the garbage collector gets to the source: left open,
+            # their reader threads were still inside FFmpeg when Python exited and the process aborted
+            # after the session was saved (live test 2026-12-28, exit code -6).
+            close = getattr(frames, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
+            if proc.agg.frames:
+                proc.flush_minute(minute, quiet)
+            summary = proc.finish()
+            if proc.individual is not None:
+                from .individual.recorder import purge_old
+                out_dir = project_path(cfg["individual"].get("output_dir", "outputs/individual"))
+                path = proc.individual.write(out_dir, sid)
+                purge_old(out_dir, float(cfg["individual"].get("retention_days", 30)))
+                if not quiet:
+                    print(f"Individual posture records (consenting students only): {path}")
+            storage.end_session(con, sid, end_reason)
+            con.close()
+            if preview:
+                try:
+                    import cv2
+                    cv2.destroyAllWindows()
+                except Exception:
+                    pass
     if not quiet and summary:
         print(f"Change points found: {len(summary['change_points'])} | response summaries: {len(summary['responses'])}")
     if cfg.get("strategy", {}).get("auto_report"):

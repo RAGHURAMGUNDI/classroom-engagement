@@ -91,3 +91,85 @@ def test_older_database_gets_the_column(tmp_path):
     con = storage.connect(db)
     assert con.execute("SELECT end_reason FROM sessions").fetchone() == (None,)
     con.close()
+
+
+# --- graceful shutdown: Terminal closed / kill, and a second Ctrl+C while saving -------------------
+
+import os
+import signal
+import time
+
+from ceapp import shutdown
+
+
+def _signal_self(sig):
+    os.kill(os.getpid(), sig)
+    time.sleep(0.05)            # the handler runs in the main thread at the next bytecode
+
+
+def _frames_then_signal(seconds, sig, fps=4.0):
+    frame = np.zeros((720, 1280, 3), np.uint8)
+    for i in range(int(seconds * fps)):
+        yield i / fps, [frame]
+    _signal_self(sig)
+    yield seconds, [frame]      # never reached when the signal stops the session
+
+
+def test_sigterm_saves_like_ctrl_c(tmp_path):
+    cfg, sim = _cfg(tmp_path)
+    before = signal.getsignal(signal.SIGTERM)
+    sid = _run(cfg, sim, _frames_then_signal(75, signal.SIGTERM))
+    (ended, reason, _), n = _session(tmp_path, sid)
+    assert ended is not None and reason == "stopped_by_system" and n == 2
+    assert signal.getsignal(signal.SIGTERM) is before        # handler restored after the session
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGHUP"), reason="no SIGHUP on Windows")
+def test_terminal_closed_saves(tmp_path):
+    cfg, sim = _cfg(tmp_path)
+    sid = _run(cfg, sim, _frames_then_signal(65, signal.SIGHUP))
+    (ended, reason, _), n = _session(tmp_path, sid)
+    assert reason == "stopped_by_system" and n == 2
+
+
+def test_second_ctrl_c_while_saving_does_not_cut_the_save(tmp_path, monkeypatch):
+    cfg, sim = _cfg(tmp_path)
+    real_end = storage.end_session
+    pressed = []
+
+    def impatient_end(con, sid, reason=None):
+        pressed.append(True)
+        _signal_self(signal.SIGINT)          # second Ctrl+C just before the session is marked finished
+        real_end(con, sid, reason)
+
+    monkeypatch.setattr(storage, "end_session", impatient_end)
+    sid = _run(cfg, sim, _frames(75, then=KeyboardInterrupt()))
+    (ended, reason, _), n = _session(tmp_path, sid)
+    assert pressed and ended is not None and reason == "stopped_by_user" and n == 2
+
+
+def test_saving_holds_back_signals_and_restores_handlers():
+    before = signal.getsignal(signal.SIGINT)
+    msgs = []
+    with shutdown.saving(msgs.append) as got:
+        _signal_self(signal.SIGINT)
+        _signal_self(signal.SIGINT)
+    assert got == [signal.SIGINT, signal.SIGINT] and len(msgs) == 1 and "Still saving" in msgs[0]
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_helpers_do_nothing_outside_the_main_thread():
+    import threading
+    errors = []
+
+    def worker():
+        try:
+            with shutdown.stop_signals_as_ctrl_c(), shutdown.saving(None):
+                pass
+        except Exception as e:      # pragma: no cover
+            errors.append(e)
+
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join()
+    assert errors == []

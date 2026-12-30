@@ -107,6 +107,7 @@ def test_video_file_has_no_live_speed(con, tmp_path):
 
 @pytest.mark.parametrize("reason,end,verdict,text", [
     ("stopped_by_user", True, "PASS", "Ctrl+C"),
+    ("stopped_by_system", True, "PASS", "Terminal closed"),
     ("camera_lost", True, "MISSED", "not recovered"),
     ("error: MemoryError", True, "MISSED", "crash"),
     ("completed", False, "MISSED", "never finished"),
