@@ -13,6 +13,7 @@ dynamic = ["dependencies"]
 # Use an editable install (pip install -e .): the app reads config.yaml, models/ and outputs/
 # from the project folder.
 run-class = "ceapp.classrun:main"
+check-cameras = "ceapp.camcheck:main"
 
 [tool.setuptools.dynamic]
 dependencies = { file = ["requirements.txt"] }

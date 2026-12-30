@@ -110,6 +110,9 @@ jobs:
         run: |
           pip install -e . --no-deps
           run-class --help > /dev/null
+          check-cameras --help > /dev/null
+          set +e; check-cameras --camera data/no_such_video.mp4 --seconds 1; rc=$?; set -e
+          test "$rc" = "2"
           set +e; run-class --check-only --no-dashboard --camera data/no_such_video.mp4; rc=$?; set -e
           test "$rc" = "2"
 
