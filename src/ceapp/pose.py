@@ -18,6 +18,8 @@ Backends:
 
 from __future__ import annotations
 
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -83,6 +85,8 @@ class RTMLibPose:
         self.min_person_score = float(min_person_score)
         self.batch_size = 32
         self._batch_ok: Optional[bool] = None
+        # Milliseconds spent in each step of the LAST call (see profile_cpu.py). Numbers only.
+        self.stage_ms: Dict[str, float] = {}
         if spec["kind"] == "one_stage":
             from rtmlib import RTMO
             self._one_stage = True
@@ -99,6 +103,14 @@ class RTMLibPose:
             self._det = self._with_fallback("detector", mk_det, lambda m: m(np.zeros((480, 640, 3), np.uint8)))
             self._pose = self._with_fallback("keypoints", mk_pose,
                                              lambda m: m(np.zeros((480, 640, 3), np.uint8), bboxes=[[0, 0, 100, 200]]))
+
+    @contextmanager
+    def _timed(self, stage: str):
+        t0 = time.perf_counter()
+        try:
+            yield
+        finally:
+            self.stage_ms[stage] = self.stage_ms.get(stage, 0.0) + (time.perf_counter() - t0) * 1000
 
     def _with_fallback(self, part: str, make, warmup):
         """Load a model on the requested device; if it fails to load or to run (e.g. the
@@ -142,16 +154,19 @@ class RTMLibPose:
         for i in range(0, len(boxes), self.batch_size):
             chunk = boxes[i:i + self.batch_size]
             crops, centers, scales = [], [], []
-            for b in chunk:
-                crop, c, sc = m.preprocess(img, b)
-                crops.append(crop.transpose(2, 0, 1))
-                centers.append(c)
-                scales.append(sc)
-            x = np.ascontiguousarray(np.stack(crops), dtype=np.float32)
-            simcc_x, simcc_y = sess.run(out_names, {in_name: x})[:2]
-            locs, vals = get_simcc_maximum(simcc_x, simcc_y)
-            kp = locs / 2.0 / np.asarray(m.model_input_size, float)
-            kp = kp * np.asarray(scales)[:, None, :] + np.asarray(centers)[:, None, :] - np.asarray(scales)[:, None, :] / 2
+            with self._timed("keypoints_prepare"):
+                for b in chunk:
+                    crop, c, sc = m.preprocess(img, b)
+                    crops.append(crop.transpose(2, 0, 1))
+                    centers.append(c)
+                    scales.append(sc)
+                x = np.ascontiguousarray(np.stack(crops), dtype=np.float32)
+            with self._timed("keypoints_model"):
+                simcc_x, simcc_y = sess.run(out_names, {in_name: x})[:2]
+            with self._timed("keypoints_decode"):
+                locs, vals = get_simcc_maximum(simcc_x, simcc_y)
+                kp = locs / 2.0 / np.asarray(m.model_input_size, float)
+                kp = kp * np.asarray(scales)[:, None, :] + np.asarray(centers)[:, None, :] - np.asarray(scales)[:, None, :] / 2
             ks.append(kp)
             ss.append(vals)
         return np.concatenate(ks), np.concatenate(ss)
@@ -161,7 +176,13 @@ class RTMLibPose:
         from .research.sampling import nms, tile_grid
 
         if not tiles:
-            boxes = self._det(img)
+            d = self._det
+            with self._timed("detector_prepare"):
+                x, ratio = d.preprocess(img)
+            with self._timed("detector_model"):
+                out = d.inference(x)[0]
+            with self._timed("detector_decode"):
+                boxes = d.postprocess(out, ratio)
             return np.zeros((0, 4)) if boxes is None or len(boxes) == 0 else np.asarray(boxes)[:, :4]
         found = []
         for x0, y0, x1, y1 in tile_grid(img.shape[0], img.shape[1], n=2, overlap=0.2):
@@ -207,14 +228,19 @@ class RTMLibPose:
                  tiles: bool = False) -> Pose:
         import cv2
 
-        img = frame if scale == 1.0 else cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        self.stage_ms = {}
+        with self._timed("resize"):
+            img = frame if scale == 1.0 else cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
         if self._one_stage:
-            kps, scores = self._one_stage_tiled(img) if tiles else self._pose(img)
+            with self._timed("one_stage_model"):
+                kps, scores = self._one_stage_tiled(img) if tiles else self._pose(img)
         else:
-            boxes = self._detect(img, tiles)
+            with self._timed("detector_total"):
+                boxes = self._detect(img, tiles)
             if len(boxes) == 0:
                 return np.zeros((0, 17, 2)), np.zeros((0, 17))
-            kps, scores = self._keypoints(img, list(boxes))
+            with self._timed("keypoints_total"):
+                kps, scores = self._keypoints(img, list(boxes))
         kps = np.asarray(kps, dtype=float).reshape(-1, 17, 2) / scale  # back to full-resolution pixels
         scores = np.asarray(scores, dtype=float).reshape(-1, 17)
         return filter_people(kps, scores, self.min_person_score)
