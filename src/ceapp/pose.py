@@ -66,7 +66,7 @@ class RTMLibPose:
     """Real multi-person pose estimation, fully local."""
 
     def __init__(self, models_dir: Path, preset: str = "lightweight", device: str = "cpu",
-                 min_person_score: float = 0.3):
+                 min_person_score: float = 0.3, cpu_threads="all"):
         if preset not in PRESETS:
             raise ValueError(f"Unknown preset '{preset}'. Choose from {list(PRESETS)}")
         files = model_files(models_dir, preset)
@@ -87,6 +87,7 @@ class RTMLibPose:
         self._batch_ok: Optional[bool] = None
         # Milliseconds spent in each step of the LAST call (see profile_cpu.py). Numbers only.
         self.stage_ms: Dict[str, float] = {}
+        self.cpu_threads = resolve_cpu_threads(cpu_threads)
         if spec["kind"] == "one_stage":
             from rtmlib import RTMO
             self._one_stage = True
@@ -112,12 +113,24 @@ class RTMLibPose:
         finally:
             self.stage_ms[stage] = self.stage_ms.get(stage, 0.0) + (time.perf_counter() - t0) * 1000
 
+    def _on_cpu_threads(self, model):
+        """Re-open a CPU model's ONNX Runtime session with an explicit thread count.
+        ONNX Runtime's default is one thread per PHYSICAL core, so on a laptop or VM with
+        hyper-threading it leaves half the CPUs idle (measured: docs/PERFORMANCE_CPU.md)."""
+        if self.cpu_threads is None or getattr(model, "backend", None) != "onnxruntime":
+            return model
+        import onnxruntime as ort
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = self.cpu_threads
+        model.session = ort.InferenceSession(model.onnx_model, so, providers=["CPUExecutionProvider"])
+        return model
+
     def _with_fallback(self, part: str, make, warmup):
         """Load a model on the requested device; if it fails to load or to run (e.g. the
         CoreML provider rejects the YOLOX/RTMO dynamic shapes), fall back to CPU and say so."""
         model = make(self.device)
         if self.device == "cpu":
-            return model
+            return self._on_cpu_threads(model)
         try:
             warmup(model)
             return model
@@ -125,7 +138,7 @@ class RTMLibPose:
             msg = f"{part}: {self.device} failed ({type(e).__name__}: {str(e)[:120]}); using cpu"
             self.device_notes.append(msg)
             print("WARNING " + msg)
-            return make("cpu")
+            return self._on_cpu_threads(make("cpu"))
 
     def _keypoints(self, img: np.ndarray, boxes) -> Pose:
         """RTMPose on all boxes in batches (rtmlib runs one box at a time, so time grows
@@ -246,6 +259,22 @@ class RTMLibPose:
         return filter_people(kps, scores, self.min_person_score)
 
 
+def resolve_cpu_threads(value) -> Optional[int]:
+    """model.cpu_threads: "all" = every CPU this program may use, "default" (or null) = leave it
+    to ONNX Runtime (one per physical core), or a whole number >= 1."""
+    if value is None or value == "default":
+        return None
+    if value == "all":
+        import os
+        try:
+            return max(1, len(os.sched_getaffinity(0)))
+        except AttributeError:   # macOS / Windows
+            return max(1, os.cpu_count() or 1)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"model.cpu_threads must be \"all\", \"default\" or a whole number >= 1 (got {value!r})")
+    return int(value)
+
+
 UPPER_BODY = list(range(11))  # nose, eyes, ears, shoulders, elbows, wrists
 
 
@@ -264,5 +293,5 @@ def build_pose(cfg: Dict, models_dir: Path, sim=None):
         return SyntheticPose(sim)
     if backend == "rtmlib":
         return RTMLibPose(models_dir, cfg["model"]["preset"], cfg["model"]["device"],
-                          cfg["model"].get("min_person_score", 0.3))
+                          cfg["model"].get("min_person_score", 0.3), cfg["model"].get("cpu_threads", "all"))
     raise ValueError(f"Unknown model.backend '{backend}'")

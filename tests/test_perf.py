@@ -96,3 +96,56 @@ def _cfg_file(tmp_path, models_dir):
 def test_missing_models_exit_2(tmp_path):
     cfg = _cfg_file(tmp_path, tmp_path / "none")
     assert perf.main(["--config", str(cfg), "--people", "1", "--repeats", "1"]) == 2
+
+
+# ------------------------------------------------------------ model.cpu_threads
+
+def test_resolve_cpu_threads(monkeypatch):
+    import os
+    from ceapp.pose import resolve_cpu_threads
+    assert resolve_cpu_threads(None) is None and resolve_cpu_threads("default") is None
+    assert resolve_cpu_threads(3) == 3
+    if hasattr(os, "sched_getaffinity"):
+        assert resolve_cpu_threads("all") == len(os.sched_getaffinity(0))
+    monkeypatch.delattr(os, "sched_getaffinity", raising=False)   # macOS path
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    assert resolve_cpu_threads("all") == 8
+    for bad in (0, -1, 2.5, True, "many"):
+        with pytest.raises(ValueError, match="cpu_threads"):
+            resolve_cpu_threads(bad)
+
+
+@pytest.mark.parametrize("preset", ["lightweight", "crowded"])
+def test_cpu_sessions_use_the_thread_setting(models, preset):
+    pose = RTMLibPose(models, preset, "cpu", cpu_threads=2)
+    parts = [pose._pose] if preset == "crowded" else [pose._det, pose._pose]
+    for m in parts:
+        assert m.session.get_session_options().intra_op_num_threads == 2
+    k, _ = pose(np.zeros((720, 1280, 3), np.uint8))   # still decodes the same way
+    assert len(k) == 1
+    default = RTMLibPose(models, preset, "cpu", cpu_threads="default")
+    assert default.cpu_threads is None
+    assert default._pose.session.get_session_options().intra_op_num_threads == 0   # ONNX Runtime decides
+
+
+def test_config_rejects_bad_cpu_threads():
+    from ceapp.config import ConfigError, load_config
+    assert load_config()["model"]["cpu_threads"] == "all"
+    assert load_config(overrides={"model": {"cpu_threads": 4}})["model"]["cpu_threads"] == 4
+    with pytest.raises(ConfigError, match="cpu_threads"):
+        load_config(overrides={"model": {"cpu_threads": "fast"}})
+
+
+def test_profiler_compares_thread_settings(models, tmp_path, capsys):
+    import cv2
+    vid = tmp_path / "v.avi"
+    w = cv2.VideoWriter(str(vid), cv2.VideoWriter_fourcc(*"MJPG"), 10, (320, 240))
+    for _ in range(15):
+        w.write(np.zeros((240, 320, 3), np.uint8))
+    w.release()
+    out = tmp_path / "p.json"
+    assert perf.main(["--config", str(_cfg_file(tmp_path, models)), "--video", str(vid), "--repeats", "1",
+                      "--threads", "default,1", "--out", str(out)]) == 0
+    rows = json.loads(out.read_text())["results"]
+    assert [r["cpu_threads"] for r in rows] == ["default", 1] and rows[1]["threads_used"] == 1
+    assert "model.cpu_threads = 'default'" in capsys.readouterr().out

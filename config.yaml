@@ -30,6 +30,10 @@ model:
   preset: "lightweight"
   # cpu | cuda (NVIDIA GPU server) | mps (Apple Silicon, experimental)
   device: "cpu"
+  # CPU threads for the models: "all" = every CPU of this computer (fastest in our
+  # measurements, docs/PERFORMANCE_CPU.md), "default" = ONNX Runtime's choice (one per
+  # physical core), or a number. Compare on the class laptop: python profile_cpu.py --threads default,all
+  cpu_threads: "all"
   models_dir: "models"
   # Drop detections whose mean upper-body keypoint score is below this (removes the
   # spurious low-score box RTMO returns on empty frames).

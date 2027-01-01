@@ -173,6 +173,9 @@ def validate_config(cfg: Dict[str, Any]) -> list:
         p.append(f"model.preset must be lightweight, balanced or crowded (got {get('model', 'preset')!r})")
     if get("model", "device") not in ("cpu", "cuda", "mps"):
         p.append(f"model.device must be cpu, cuda or mps (got {get('model', 'device')!r})")
+    th = get("model", "cpu_threads")
+    if th is not None and th not in ("all", "default") and not (isinstance(th, int) and not isinstance(th, bool) and th >= 1):
+        p.append(f"model.cpu_threads must be \"all\", \"default\" or a whole number >= 1 (got {th!r})")
     fps = get("source", "process_fps")
     if fps is not None and not (_num(fps) and 0 < fps <= 30):
         p.append(f"source.process_fps must be between 0 and 30 (got {fps!r})")

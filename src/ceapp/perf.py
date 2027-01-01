@@ -110,6 +110,11 @@ def profile_frames(pose, proc, frames: Iterable[np.ndarray], repeats: int = 5,
             "max_frames_per_s": round(1000.0 / total, 2) if total > 0 else None}
 
 
+def _thread_value(x: str):
+    x = x.strip()
+    return int(x) if x.isdigit() else x
+
+
 def machine_info() -> Dict:
     import onnxruntime as ort
     import cv2
@@ -143,6 +148,8 @@ def main(argv=None) -> int:
     ap.add_argument("--preset", default=None, help="model preset to time (default: the config's)")
     ap.add_argument("--people", default="1,10,30,45", help="stand-in crowd sizes, comma-separated")
     ap.add_argument("--video", default=None, help="time real frames from this local video instead")
+    ap.add_argument("--threads", default=None,
+                    help="compare model.cpu_threads settings, e.g. default,all or 1,2,4 (default: the config's)")
     ap.add_argument("--repeats", type=int, default=5)
     ap.add_argument("--out", default=None, help="write the numbers to this JSON file")
     a = ap.parse_args(argv)
@@ -154,23 +161,30 @@ def main(argv=None) -> int:
     if a.preset:
         cfg["model"]["preset"] = a.preset
     cfg["model"]["device"] = "cpu"
-    try:
-        pose = build_pose(cfg, project_path(cfg["model"]["models_dir"]))
-    except FileNotFoundError as e:
-        print(e)
-        return 2
+    settings = ([_thread_value(x) for x in a.threads.split(",")] if a.threads
+                else [cfg["model"].get("cpu_threads", "all")])
     frames = video_frames(Path(a.video), limit=10) if a.video else None
-    inputs = ([("video", frames, None)] if frames is not None
-              else [(f"crowd {int(n)}", [crowd_frame(int(n))], int(n)) for n in a.people.split(",") if n.strip()])
+    crowds = [int(x) for x in a.people.split(",") if x.strip()]
     rows = []
-    for name, frs, n in inputs:
-        r = profile_frames(pose, _processor(cfg), frs, a.repeats)
-        r["input"] = name
-        if n is not None:
-            r["people_in_frame"] = n
-        rows.append(r)
     print(f"Preset {cfg['model']['preset']} on {_cpu_name() or platform.machine()} ({os.cpu_count()} CPUs)")
-    print_table(rows)
+    for th in settings:
+        cfg["model"]["cpu_threads"] = th
+        try:
+            pose = build_pose(cfg, project_path(cfg["model"]["models_dir"]))
+        except FileNotFoundError as e:
+            print(e)
+            return 2
+        block = []
+        inputs = [("video", frames, None)] if frames is not None else [(f"crowd {n}", [crowd_frame(n)], n) for n in crowds]
+        for name, frs, n in inputs:
+            r = profile_frames(pose, _processor(cfg), frs, a.repeats)
+            r.update(input=name, cpu_threads=th, threads_used=pose.cpu_threads)
+            if n is not None:
+                r["people_in_frame"] = n
+            block.append(r)
+        print(f"\nmodel.cpu_threads = {th!r} ({pose.cpu_threads or 'ONNX Runtime default'} threads)")
+        print_table(block)
+        rows.extend(block)
     result = {"preset": cfg["model"]["preset"], "machine": machine_info(), "results": rows,
               "note": "median ms per analysed frame, one camera; stand-in crowd = repeated public-domain photo"}
     if a.out:
