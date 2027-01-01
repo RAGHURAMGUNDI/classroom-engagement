@@ -159,6 +159,7 @@ class RTMLibPose:
 
     def _keypoints_batched(self, img: np.ndarray, boxes) -> Pose:
         from rtmlib.tools.pose_estimation.post_processings import get_simcc_maximum
+        from rtmlib.tools.pose_estimation.pre_processings import bbox_xyxy2cs, top_down_affine
         m = self._pose
         sess = m.session
         in_name = sess.get_inputs()[0].name
@@ -168,12 +169,20 @@ class RTMLibPose:
             chunk = boxes[i:i + self.batch_size]
             crops, centers, scales = [], [], []
             with self._timed("keypoints_prepare"):
+                # Same crop as rtmlib's RTMPose.preprocess, but normalised once for the whole
+                # batch in float32 (rtmlib normalises each crop in float64: 23 -> 10 ms for
+                # 29 people, docs/PERFORMANCE_CPU.md). Values equal to ~1e-6.
                 for b in chunk:
-                    crop, c, sc = m.preprocess(img, b)
-                    crops.append(crop.transpose(2, 0, 1))
+                    c, sc = bbox_xyxy2cs(np.asarray(b, float), padding=1.25)
+                    crop, sc = top_down_affine(m.model_input_size, sc, c, img)
+                    crops.append(crop)
                     centers.append(c)
                     scales.append(sc)
-                x = np.ascontiguousarray(np.stack(crops), dtype=np.float32)
+                x = np.stack(crops).astype(np.float32)
+                if m.mean is not None:
+                    x -= np.asarray(m.mean, np.float32)
+                    x *= 1.0 / np.asarray(m.std, np.float32)
+                x = np.ascontiguousarray(x.transpose(0, 3, 1, 2))
             with self._timed("keypoints_model"):
                 simcc_x, simcc_y = sess.run(out_names, {in_name: x})[:2]
             with self._timed("keypoints_decode"):

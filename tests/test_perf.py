@@ -149,3 +149,35 @@ def test_profiler_compares_thread_settings(models, tmp_path, capsys):
     rows = json.loads(out.read_text())["results"]
     assert [r["cpu_threads"] for r in rows] == ["default", 1] and rows[1]["threads_used"] == 1
     assert "model.cpu_threads = 'default'" in capsys.readouterr().out
+
+
+def test_batched_crops_equal_rtmlib_preprocess(models):
+    """The faster float32 batch normalisation feeds the model the same numbers as rtmlib's own
+    per-crop preprocess (checked by capturing the model input)."""
+    rng = np.random.default_rng(1)
+    img = rng.integers(0, 255, (720, 1280, 3), dtype=np.uint8)
+    pose = RTMLibPose(models, "lightweight", "cpu")
+    boxes = [[100, 80, 220, 400], [600, 50, 700, 300], [1000, 300, 1270, 710], [5, 5, 40, 90]]
+    seen = {}
+    real_run = pose._pose.session.run
+
+    sess = pose._pose.session
+
+    class Wrap:
+        def get_inputs(self):
+            return sess.get_inputs()
+
+        def get_outputs(self):
+            return sess.get_outputs()
+
+        def run(self, names, feed):
+            seen["x"] = next(iter(feed.values())).copy()
+            return real_run(names, feed)
+
+    pose._pose.session = Wrap()
+    pose._keypoints_batched(img, boxes)
+    pose._pose.session = sess
+    ref = np.stack([pose._pose.preprocess(img, b)[0].transpose(2, 0, 1) for b in boxes]).astype(np.float32)
+    assert seen["x"].shape == ref.shape == (4, 3, 256, 192)
+    assert seen["x"].dtype == np.float32 and seen["x"].flags["C_CONTIGUOUS"]
+    assert np.allclose(seen["x"], ref, atol=1e-4)
