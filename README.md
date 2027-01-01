@@ -212,6 +212,7 @@ SQLite (outputs/classroom.db)  ──►  local dashboard (127.0.0.1)
 | `dashboard/app.py` | Local dashboard |
 | `run_class.py` / `run_class.sh` | One-command live class: checks cameras, config, models, then starts |
 | `check_cameras.py` (`check-cameras`) | Watches each camera for a few seconds: frames/s, pauses, dark or frozen picture |
+| `profile_cpu.py` | Times each step of one analysed frame on this CPU (detector, keypoints, counts); compares thread settings |
 | `summarize_session.py` | One-page class-test summary: the pass-mark table filled from the database (+ observer sheet) |
 | `compare_observer.py` | Observer sheet vs app counts for one session (visible-student pass mark) |
 | `process_video.py` | Analyse a video, webcam or stream; `--demo` for simulated data |
@@ -231,7 +232,9 @@ SQLite (outputs/classroom.db)  ──►  local dashboard (127.0.0.1)
 | `balanced` | YOLOX-m + RTMPose-m | GPU server, better accuracy |
 | `crowded` | RTMO-m (one stage) | Many overlapping students; speed does not drop as much with more people |
 
-Speed on your Mac is not known yet. Measure it with a sample video and check the **Data quality & system** tab.
+Speed on the class Mac is not known yet. Measure it once with `python profile_cpu.py --threads default,all`
+(time of each step, numbers only) and keep the faster `model.cpu_threads` setting. Measured on other machines
+(a 29-person stand-in frame took 264-667 ms after the Jan 2027 speed-up): docs/PERFORMANCE_CPU.md.
 
 ## Status and known limits
 

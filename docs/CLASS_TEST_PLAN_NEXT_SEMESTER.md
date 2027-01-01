@@ -15,6 +15,9 @@ It does not measure attention, engagement or learning.
 - [ ] Machine: one laptop (CPU is enough for 2 cameras at 2 fps with the lightweight preset) or a C-MInDS GPU node.
 - [ ] Calibrate each camera once with `calibrate_camera.py` and save the seat map.
 - [ ] Dry run in the empty room with 3-5 volunteers (`docs/multicamera_test_plan.md`, scripts S1-S4).
+- [ ] Once, on the class laptop: `python profile_cpu.py --threads default,all` and set `model.cpu_threads` in
+      `config.yaml` to the faster setting. Note the total ms for 30 people: with 2 cameras at 2 frames/s it should
+      be about 250 ms or less; if it is much higher, expect fewer analysed frames per minute (docs/PERFORMANCE_CPU.md).
 - [ ] Day before each session, on the class laptop with the cameras plugged in: `./run_class.sh --check-only`
       (add `--camera ...` if not using `config.yaml`). Every line must read OK before the lecture.
       Then `check-cameras --seconds 30` (or `python check_cameras.py --seconds 30`) with the cameras in their

@@ -1,0 +1,191 @@
+{
+  "preset": "lightweight",
+  "machine": {
+    "python": "3.12.16",
+    "machine": "x86_64",
+    "processor": "x86_64",
+    "cpu_count": 4,
+    "onnxruntime": "1.29.0",
+    "opencv": "5.0.0",
+    "opencv_threads": 4
+  },
+  "results": [
+    {
+      "frames": 7,
+      "people_found_median": 1,
+      "total_ms_median": 43.55,
+      "total_ms_p95": 52.47,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.54,
+        "detector_model": 32.93,
+        "detector_decode": 0.08,
+        "keypoints_prepare": 1.36,
+        "keypoints_model": 7.78,
+        "keypoints_decode": 0.16,
+        "process": 0.54
+      },
+      "slowest_step": "detector_model",
+      "max_frames_per_s": 22.96,
+      "input": "crowd 1",
+      "cpu_threads": "default",
+      "threads_used": null,
+      "people_in_frame": 1
+    },
+    {
+      "frames": 7,
+      "people_found_median": 10,
+      "total_ms_median": 111.03,
+      "total_ms_p95": 111.21,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.57,
+        "detector_model": 34.24,
+        "detector_decode": 0.09,
+        "keypoints_prepare": 13.38,
+        "keypoints_model": 59.26,
+        "keypoints_decode": 0.31,
+        "process": 2.72
+      },
+      "slowest_step": "keypoints_model",
+      "max_frames_per_s": 9.01,
+      "input": "crowd 10",
+      "cpu_threads": "default",
+      "threads_used": null,
+      "people_in_frame": 10
+    },
+    {
+      "frames": 7,
+      "people_found_median": 29,
+      "total_ms_median": 242.85,
+      "total_ms_p95": 251.51,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.59,
+        "detector_model": 34.11,
+        "detector_decode": 0.09,
+        "keypoints_prepare": 31.96,
+        "keypoints_model": 164.48,
+        "keypoints_decode": 0.61,
+        "process": 8.93
+      },
+      "slowest_step": "keypoints_model",
+      "max_frames_per_s": 4.12,
+      "input": "crowd 30",
+      "cpu_threads": "default",
+      "threads_used": null,
+      "people_in_frame": 30
+    },
+    {
+      "frames": 7,
+      "people_found_median": 39,
+      "total_ms_median": 314.84,
+      "total_ms_p95": 316.18,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.55,
+        "detector_model": 33.43,
+        "detector_decode": 0.1,
+        "keypoints_prepare": 43.47,
+        "keypoints_model": 222.67,
+        "keypoints_decode": 0.92,
+        "process": 13.34
+      },
+      "slowest_step": "keypoints_model",
+      "max_frames_per_s": 3.18,
+      "input": "crowd 45",
+      "cpu_threads": "default",
+      "threads_used": null,
+      "people_in_frame": 45
+    },
+    {
+      "frames": 7,
+      "people_found_median": 1,
+      "total_ms_median": 106.41,
+      "total_ms_p95": 123.35,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.73,
+        "detector_model": 69.49,
+        "detector_decode": 0.12,
+        "keypoints_prepare": 1.57,
+        "keypoints_model": 21.26,
+        "keypoints_decode": 0.24,
+        "process": 0.64
+      },
+      "slowest_step": "detector_model",
+      "max_frames_per_s": 9.4,
+      "input": "crowd 1",
+      "cpu_threads": "all",
+      "threads_used": 4,
+      "people_in_frame": 1
+    },
+    {
+      "frames": 7,
+      "people_found_median": 10,
+      "total_ms_median": 182.19,
+      "total_ms_p95": 196.73,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.69,
+        "detector_model": 74.47,
+        "detector_decode": 0.13,
+        "keypoints_prepare": 14.03,
+        "keypoints_model": 90.96,
+        "keypoints_decode": 0.37,
+        "process": 3.63
+      },
+      "slowest_step": "keypoints_model",
+      "max_frames_per_s": 5.49,
+      "input": "crowd 10",
+      "cpu_threads": "all",
+      "threads_used": 4,
+      "people_in_frame": 10
+    },
+    {
+      "frames": 7,
+      "people_found_median": 29,
+      "total_ms_median": 287.58,
+      "total_ms_p95": 291.07,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.66,
+        "detector_model": 63.68,
+        "detector_decode": 0.13,
+        "keypoints_prepare": 40.55,
+        "keypoints_model": 163.92,
+        "keypoints_decode": 0.69,
+        "process": 12.7
+      },
+      "slowest_step": "keypoints_model",
+      "max_frames_per_s": 3.48,
+      "input": "crowd 30",
+      "cpu_threads": "all",
+      "threads_used": 4,
+      "people_in_frame": 30
+    },
+    {
+      "frames": 7,
+      "people_found_median": 39,
+      "total_ms_median": 348.12,
+      "total_ms_p95": 355.02,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.66,
+        "detector_model": 54.71,
+        "detector_decode": 0.13,
+        "keypoints_prepare": 58.01,
+        "keypoints_model": 203.84,
+        "keypoints_decode": 1.07,
+        "process": 19.18
+      },
+      "slowest_step": "keypoints_model",
+      "max_frames_per_s": 2.87,
+      "input": "crowd 45",
+      "cpu_threads": "all",
+      "threads_used": 4,
+      "people_in_frame": 45
+    }
+  ],
+  "note": "median ms per analysed frame, one camera; stand-in crowd = repeated public-domain photo"
+}

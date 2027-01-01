@@ -1,0 +1,95 @@
+{
+  "preset": "lightweight",
+  "machine": {
+    "python": "3.13.18",
+    "machine": "x86_64",
+    "processor": "x86_64",
+    "cpu_count": 2,
+    "onnxruntime": "1.29.0",
+    "opencv": "5.0.0",
+    "opencv_threads": 2
+  },
+  "results": [
+    {
+      "frames": 5,
+      "people_found_median": 1,
+      "total_ms_median": 80.32,
+      "total_ms_p95": 81.01,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.67,
+        "detector_model": 62.31,
+        "detector_decode": 0.09,
+        "keypoints_prepare": 1.18,
+        "keypoints_model": 15.21,
+        "keypoints_decode": 0.16,
+        "process": 0.56
+      },
+      "slowest_step": "detector_model",
+      "max_frames_per_s": 12.45,
+      "input": "crowd 1",
+      "people_in_frame": 1
+    },
+    {
+      "frames": 5,
+      "people_found_median": 10,
+      "total_ms_median": 162.05,
+      "total_ms_p95": 211.36,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.66,
+        "detector_model": 45.88,
+        "detector_decode": 0.09,
+        "keypoints_prepare": 9.14,
+        "keypoints_model": 104.27,
+        "keypoints_decode": 0.34,
+        "process": 1.74
+      },
+      "slowest_step": "keypoints_model",
+      "max_frames_per_s": 6.17,
+      "input": "crowd 10",
+      "people_in_frame": 10
+    },
+    {
+      "frames": 5,
+      "people_found_median": 29,
+      "total_ms_median": 377.34,
+      "total_ms_p95": 432.75,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.68,
+        "detector_model": 45.31,
+        "detector_decode": 0.1,
+        "keypoints_prepare": 22.43,
+        "keypoints_model": 302.92,
+        "keypoints_decode": 0.57,
+        "process": 4.86
+      },
+      "slowest_step": "keypoints_model",
+      "max_frames_per_s": 2.65,
+      "input": "crowd 30",
+      "people_in_frame": 30
+    },
+    {
+      "frames": 5,
+      "people_found_median": 39,
+      "total_ms_median": 669.72,
+      "total_ms_p95": 671.89,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.71,
+        "detector_model": 62.88,
+        "detector_decode": 0.1,
+        "keypoints_prepare": 35.62,
+        "keypoints_model": 559.4,
+        "keypoints_decode": 1.03,
+        "process": 8.93
+      },
+      "slowest_step": "keypoints_model",
+      "max_frames_per_s": 1.49,
+      "input": "crowd 45",
+      "people_in_frame": 45
+    }
+  ],
+  "note": "median ms per analysed frame, one camera; stand-in crowd = repeated public-domain photo"
+}

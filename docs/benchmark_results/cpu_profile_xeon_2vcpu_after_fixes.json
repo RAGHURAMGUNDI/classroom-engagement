@@ -1,0 +1,103 @@
+{
+  "preset": "lightweight",
+  "machine": {
+    "python": "3.13.18",
+    "machine": "x86_64",
+    "processor": "x86_64",
+    "cpu_count": 2,
+    "onnxruntime": "1.29.0",
+    "opencv": "5.0.0",
+    "opencv_threads": 2
+  },
+  "results": [
+    {
+      "frames": 5,
+      "people_found_median": 1,
+      "total_ms_median": 51.62,
+      "total_ms_p95": 51.95,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.69,
+        "detector_model": 40.17,
+        "detector_decode": 0.08,
+        "keypoints_prepare": 0.78,
+        "keypoints_model": 8.97,
+        "keypoints_decode": 0.18,
+        "process": 0.56
+      },
+      "slowest_step": "detector_model",
+      "max_frames_per_s": 19.37,
+      "input": "crowd 1",
+      "cpu_threads": "all",
+      "threads_used": 2,
+      "people_in_frame": 1
+    },
+    {
+      "frames": 5,
+      "people_found_median": 10,
+      "total_ms_median": 121.33,
+      "total_ms_p95": 124.27,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.75,
+        "detector_model": 41.52,
+        "detector_decode": 0.09,
+        "keypoints_prepare": 4.89,
+        "keypoints_model": 72.17,
+        "keypoints_decode": 0.39,
+        "process": 2.19
+      },
+      "slowest_step": "keypoints_model",
+      "max_frames_per_s": 8.24,
+      "input": "crowd 10",
+      "cpu_threads": "all",
+      "threads_used": 2,
+      "people_in_frame": 10
+    },
+    {
+      "frames": 5,
+      "people_found_median": 29,
+      "total_ms_median": 264.52,
+      "total_ms_p95": 269.51,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.67,
+        "detector_model": 40.21,
+        "detector_decode": 0.09,
+        "keypoints_prepare": 12.68,
+        "keypoints_model": 204.38,
+        "keypoints_decode": 0.67,
+        "process": 6.36
+      },
+      "slowest_step": "keypoints_model",
+      "max_frames_per_s": 3.78,
+      "input": "crowd 30",
+      "cpu_threads": "all",
+      "threads_used": 2,
+      "people_in_frame": 30
+    },
+    {
+      "frames": 5,
+      "people_found_median": 39,
+      "total_ms_median": 341.79,
+      "total_ms_p95": 349.72,
+      "steps_ms_median": {
+        "resize": 0.0,
+        "detector_prepare": 0.72,
+        "detector_model": 41.26,
+        "detector_decode": 0.1,
+        "keypoints_prepare": 17.35,
+        "keypoints_model": 272.14,
+        "keypoints_decode": 1.07,
+        "process": 9.04
+      },
+      "slowest_step": "keypoints_model",
+      "max_frames_per_s": 2.93,
+      "input": "crowd 45",
+      "cpu_threads": "all",
+      "threads_used": 2,
+      "people_in_frame": 45
+    }
+  ],
+  "note": "median ms per analysed frame, one camera; stand-in crowd = repeated public-domain photo"
+}
