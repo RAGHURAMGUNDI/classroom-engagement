@@ -5,6 +5,7 @@
 
 Steps timed for every frame (milliseconds):
     resize, detector_prepare / _model / _decode, keypoints_prepare / _model / _decode,
+    one_stage_model (RTMO, "crowded" preset, instead of detector + keypoints),
     process (features, tracking and the per-minute counts in SessionProcessor).
 
 Nothing is saved except the numbers (a JSON file if --out is given). Frames stay in memory.
@@ -28,7 +29,7 @@ from typing import Dict, Iterable, List, Optional
 import numpy as np
 
 STEPS = ["resize", "detector_prepare", "detector_model", "detector_decode",
-         "keypoints_prepare", "keypoints_model", "keypoints_decode", "process"]
+         "keypoints_prepare", "keypoints_model", "keypoints_decode", "one_stage_model", "process"]
 
 
 def crowd_frame(people: int, size=(720, 1280), photo: Optional[np.ndarray] = None) -> np.ndarray:

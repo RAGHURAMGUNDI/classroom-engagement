@@ -500,9 +500,9 @@ jobs:
       - name: Time each step
         run: |
           mkdir -p results/cpu_profile
-          python profile_cpu.py --preset lightweight --threads default,all --repeats 7 \
+          python profile_cpu.py --preset lightweight --threads default,all,default,all --repeats 7 \
             --out results/cpu_profile/${{ runner.os }}_${{ runner.arch }}_lightweight.json
-          python profile_cpu.py --preset crowded --threads default,all --people 10,30 --repeats 3 \
+          python profile_cpu.py --preset crowded --threads default,all,default,all --people 10,20 --repeats 3 \
             --out results/cpu_profile/${{ runner.os }}_${{ runner.arch }}_crowded.json
       - name: Aggregate results into the log
         if: always()

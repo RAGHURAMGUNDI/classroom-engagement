@@ -43,9 +43,14 @@ def test_timings_reset_each_call(models):
 
 
 def test_one_stage_records_model_time(models):
+    from ceapp.config import load_config
     pose = RTMLibPose(models, "crowded", "cpu")
     pose(np.zeros((720, 1280, 3), np.uint8))
     assert "one_stage_model" in pose.stage_ms
+    # The profiler reports it too (CI run 2027-01-01: the crowded preset's model time was missing
+    # from the table, so 'process' was wrongly named the slowest step).
+    r = perf.profile_frames(pose, perf._processor(load_config()), [np.zeros((720, 1280, 3), np.uint8)], repeats=1)
+    assert r["steps_ms_median"]["one_stage_model"] > 0 and r["slowest_step"] == "one_stage_model"
 
 
 def test_crowd_frame_places_the_photo():
