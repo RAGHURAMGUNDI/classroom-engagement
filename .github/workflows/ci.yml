@@ -69,6 +69,10 @@ on:
         description: "Kaggle: only search and print candidate classroom datasets with licences"
         type: boolean
         default: false
+      cpu_profile:
+        description: "CPU performance check: time each step with the real models on Linux x86 and Apple Silicon runners"
+        type: boolean
+        default: false
       publish_models:
         description: "Download the open pose (and VAD) models and attach them to the GitHub release 'models-v1'"
         type: boolean
@@ -472,6 +476,38 @@ jobs:
           name: live-e2e-aggregate
           path: results/
           retention-days: 14
+
+  # ---------------------------------------------------------------- CPU performance check
+  # Times each step of an analysed frame with the real models (profile_cpu.py) on two kinds of
+  # CPU, with ONNX Runtime's default thread count and with model.cpu_threads: all. Input is the
+  # stand-in crowd (one public-domain photo repeated); only timing numbers leave the job.
+  cpu-profile:
+    if: github.event_name == 'workflow_dispatch' && inputs.cpu_profile
+    name: cpu-profile (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt scikit-image==0.26.0
+      - name: Download models (official sources)
+        run: python download_models.py --preset lightweight && python download_models.py --preset crowded
+      - name: Time each step
+        run: |
+          mkdir -p results/cpu_profile
+          python profile_cpu.py --preset lightweight --threads default,all --repeats 7 \
+            --out results/cpu_profile/${{ runner.os }}_${{ runner.arch }}_lightweight.json
+          python profile_cpu.py --preset crowded --threads default,all --people 10,30 --repeats 3 \
+            --out results/cpu_profile/${{ runner.os }}_${{ runner.arch }}_crowded.json
+      - name: Aggregate results into the log
+        if: always()
+        run: |
+          echo "AGG_BEGIN"; tar czf - results 2>/dev/null | base64 | tr -d '\n'; echo; echo "AGG_END"
 
   # ---------------------------------------------------------------- round 6: 1 / 2 / 3 cameras
   deploy-wt-infer:
