@@ -89,3 +89,14 @@ def test_summary_coverage_is_not_measured_without_calibration(tmp_path):
     cov = ssum.summarise(con, [sid], scan_roots=[tmp_path / "scan"])["sessions"][0]["measures"]["coverage"]
     assert cov["verdict"] == "NOT MEASURED" and "not calibrated" in cov["result"]
     con.close()
+
+
+def test_calibrated_fusion_prefers_the_front_camera_wherever_it_is_listed():
+    """Fusion used to prefer camera 0 even when camera 0 was the side ('aux') camera, so every fused student
+    came from the side view and 'facing the front' was unknown for the whole class."""
+    proc = _proc([{"input": "0", "role": "aux", "room_points": CAL},
+                  {"input": "1", "role": "front", "room_points": CAL}])
+    same = _people(8)
+    people, _ = proc.build_people([same, same], [(720, 1280), (720, 1280)])
+    assert proc.main_cam == 1 and len(people) == 8
+    assert all(p.cam == 1 for p in people) and all(p.facing_front is not None for p in people)

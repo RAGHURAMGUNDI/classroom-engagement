@@ -380,6 +380,7 @@ def main_camera(specs: List[Dict]) -> int:
 class SessionProcessor:
     def __init__(self, cfg: Dict, con, sid: int, specs: List[Dict]):
         self.cfg, self.con, self.sid, self.specs = cfg, con, sid, specs
+        self.main_cam = main_camera(specs)   # the 'front' camera: posture, hand raises, fusion preference
         self.min_group = cfg["privacy"]["min_group_size"]
         self.teacher_consent = bool(cfg.get("teacher", {}).get("consent", False))
         self.suppressed_minutes = set()   # minutes whose behaviour was not published (R1)
@@ -486,13 +487,13 @@ class SessionProcessor:
         if multi and fcfg.get("mode", "default") == "adaptive":
             people = f02.adaptive_fuse(views, [s.get("fusion_weight", 1.0) for s in self.specs],
                                        [s.get("min_person_score", 0.0) for s in self.specs],
-                                       float(fcfg.get("min_support", 0.0)), radius)
+                                       float(fcfg.get("min_support", 0.0)), radius, main_cam=self.main_cam)
         elif multi:
-            people = f02.fuse(views, radius)
+            people = f02.fuse(views, radius, main_cam=self.main_cam)
         elif len(views) > 1:
             # Not calibrated: nobody can be matched across cameras. Adding the views would count every
             # student seen by two cameras twice, so the class numbers use the front camera only.
-            people = list(views[min(main_camera(self.specs), len(views) - 1)])
+            people = list(views[min(self.main_cam, len(views) - 1)])
         else:
             people = list(views[0]) if views else []
         if return_views:
@@ -538,7 +539,7 @@ class SessionProcessor:
             probs = f08.person_probabilities(p, cfg, thr)
             # Actions are counted from the main camera only (multi-camera) and never for
             # people in an accessibility-excluded area.
-            onsets = self.actions.update(tr, t, count=(len(self.specs) == 1 or p.cam == 0) and not p.excluded)
+            onsets = self.actions.update(tr, t, count=(len(self.specs) == 1 or p.cam == self.main_cam) and not p.excluded)
             hand_onsets += int(onsets["hand_raise"])
             head_up = Tracker.smoothed(tr, 2)
             states.append({
@@ -575,7 +576,7 @@ class SessionProcessor:
             zv = [s_["p_head_up"] for s_ in posture if s_["zone"] == z and s_.get("p_head_up") is not None]
             self.zone_series.setdefault(z, []).append((t, float(np.mean(zv)) if len(zv) >= self.min_group else None))
         self.bins.add(t, cls)
-        self.last_sw = [p.shoulder_width for p in people if p.cam == 0]
+        self.last_sw = [p.shoulder_width for p in people if p.cam == self.main_cam]
         self.processed += 1
         return cls
 
