@@ -93,6 +93,10 @@ def measure_coverage(s: Dict) -> Dict:
     cams = s["settings"].get("cameras") or max(_vals(s["minutes"], "cameras") or [1])
     if cams < 2:
         return {"verdict": NA, "result": f"{cams} camera"}
+    if s["settings"].get("camera_fusion") == "front_camera_only":
+        return {"verdict": NOT_MEASURED,
+                "result": "cameras not calibrated, so nothing was fused: the counts came from the front camera "
+                          "only (calibrate each camera with calibrate_camera.py and list them in config.yaml)"}
     pairs = [(r["people_mean"], r["people_best_camera"]) for r in s["minutes"]
              if r.get("people_mean") is not None and r.get("people_best_camera") is not None]
     if not pairs:

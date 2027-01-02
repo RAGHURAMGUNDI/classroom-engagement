@@ -124,7 +124,8 @@ python summarize_session.py --session 12 --session 13 --sheet 12=wk3.csv --sheet
 | Situation | Command |
 |---|---|
 | Built-in webcam | `./run_class.sh --camera 0` |
-| Two cameras (fused) | `./run_class.sh --camera 0 --camera 1` (first = front camera) |
+| Two cameras, not calibrated | `./run_class.sh --camera 0 --camera 1` (first = front camera; counts come from the front camera only, the second is not added, so nobody is counted twice) |
+| Two cameras, fused | calibrate each with `calibrate_camera.py`, list them with their `room_points` in `config.yaml`, run without `--camera` |
 | Approved classroom IP camera | add its LAN address to `privacy.approved_camera_hosts`, then `./run_class.sh --camera rtsp://192.168.1.50/stream` |
 | Cameras and calibration from `config.yaml` | `./run_class.sh` (no `--camera`) |
 | Fixed length | `--minutes 55` |

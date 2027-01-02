@@ -2,7 +2,7 @@
 
     python run_class.py                          # cameras from config.yaml
     python run_class.py --camera 0               # built-in webcam
-    python run_class.py --camera 0 --camera 1    # two cameras (fused)
+    python run_class.py --camera 0 --camera 1    # two cameras (fused only if calibrated in config.yaml)
     python run_class.py --check-only             # only run the checks
     ./run_class.sh ...                           # same, activates .venv first
 

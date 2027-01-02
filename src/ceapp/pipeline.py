@@ -361,6 +361,20 @@ def camera_specs(cfg: Dict) -> List[Dict]:
     return specs
 
 
+def fusion_mode(specs: List[Dict]) -> str:
+    """'single' (one camera), 'calibrated' (people matched across cameras in room coordinates) or
+    'front_camera_only': 2-3 cameras without calibration cannot be matched, so adding their people
+    would count a student seen by two cameras twice; the class numbers then come from the front camera."""
+    if len(specs) < 2:
+        return "single"
+    return "calibrated" if all(s.get("h") is not None for s in specs) else "front_camera_only"
+
+
+def main_camera(specs: List[Dict]) -> int:
+    """Index of the first camera with role 'front' (0 if none is marked)."""
+    return next((i for i, s in enumerate(specs) if s.get("role", "front") == "front"), 0)
+
+
 # ------------------------------------------------------------ session processor
 
 class SessionProcessor:
@@ -475,8 +489,12 @@ class SessionProcessor:
                                        float(fcfg.get("min_support", 0.0)), radius)
         elif multi:
             people = f02.fuse(views, radius)
+        elif len(views) > 1:
+            # Not calibrated: nobody can be matched across cameras. Adding the views would count every
+            # student seen by two cameras twice, so the class numbers use the front camera only.
+            people = list(views[min(main_camera(self.specs), len(views) - 1)])
         else:
-            people = [p for v in views for p in v]
+            people = list(views[0]) if views else []
         if return_views:
             return people, teacher, alone
         return people, teacher
@@ -868,6 +886,7 @@ def _run(cfg, specs, frames, source_kind, preview, quiet, sim, sim_audio, mon) -
                                          "multimodal")}
     settings["min_group_size"] = cfg["privacy"]["min_group_size"]
     settings["cameras"] = len(specs)
+    settings["camera_fusion"] = fusion_mode(specs)
     settings["teacher_consent"] = bool(cfg.get("teacher", {}).get("consent", False))
     # privacy protections in force for this session (for the summary's privacy row)
     settings["privacy_checks"] = {k: cfg["privacy"].get(k) for k in

@@ -106,6 +106,24 @@ def camera_inputs(cfg: Dict) -> List:
     return [c.get("input") for c in cams] if cams else [cfg["source"]["input"]]
 
 
+def check_calibration(cfg: Dict) -> Optional[Check]:
+    """Warn (never block) when 2-3 cameras are not all calibrated: their people cannot be matched, so
+    the session uses the front camera's count only instead of adding the cameras (double counting)."""
+    cams = cfg.get("cameras") or []
+    if len(cams) < 2:
+        return None
+    missing = [i + 1 for i, c in enumerate(cams) if c.get("homography") is None and not c.get("room_points")]
+    if not missing:
+        return None
+    which = ", ".join(str(i) for i in missing)
+    return Check("Camera fusion", False,
+                 f"{len(cams)} cameras, but camera {which} {'is' if len(missing) == 1 else 'are'} not calibrated: "
+                 "students cannot be matched across cameras, so the class numbers use the front camera only "
+                 "(the others are not added, which would count students twice)",
+                 "To fuse the cameras: calibrate each with calibrate_camera.py and list them with their "
+                 "room_points in config.yaml, then start without --camera.", fatal=False)
+
+
 def _quiet_opencv(cv2) -> None:
     """OpenCV prints long backend warnings for a missing webcam; our own message says what to do."""
     try:
@@ -198,6 +216,9 @@ def run_checks(config_path: Optional[str] = None, overrides: Optional[Dict] = No
         checks.append(w)
     checks.append(check_models(cfg))
     checks.append(check_storage(cfg))
+    cal = check_calibration(cfg)
+    if cal is not None:
+        checks.append(cal)
     if cfg["model"]["backend"] != "synthetic":
         approved = cfg["privacy"].get("approved_camera_hosts") or []
         for src in camera_inputs(cfg):
