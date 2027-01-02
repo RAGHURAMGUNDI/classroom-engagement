@@ -245,13 +245,14 @@ Speed on the class Mac is not known yet. Measure it once with `python profile_cp
   The CoreML provider fails on the YOLOX detector, and the app falls back to CPU for it. On your Mac, run
   `python verify_pose_backend.py --all`. The real-video plan is [docs/validation_protocol.md](docs/validation_protocol.md).
 - Review round 1 (Dec 2026): see [collaboration/](collaboration/) for the issue-by-issue changes, test evidence,
-  the independent review, and the roadmap. Work happens on development branches; `main` changes only after approval.
+  the independent review, and the roadmap. Since 28 Dec 2026 daily work goes straight to `main` after the full test
+  suite passes; anything risky goes to a `dev/` branch and a pull request first. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 - Python 3.12 or 3.13 (numpy 2.5.3 has no 3.11 wheels).
 - Thresholds in `config.yaml` are starting guesses. They depend on camera height and angle and must be calibrated.
 - "Head oriented to the front camera" assumes the camera sits near the board.
 - Multi-camera fusion depends on calibration quality: use 6+ floor points and check `calibration_report()`.
-- Live cameras that drop are re-opened automatically (backoff 1-10 s, session stops after
-  `source.reconnect_timeout_s`). A 10-minute live test on 2 RTSP cameras (real CCTV recordings, CPU only) stayed
+- Live cameras that drop are re-opened automatically (retries at most `source.reconnect_max_wait_s` = 3 s apart;
+  the session stops after `source.reconnect_timeout_s` = 120 s). A 10-minute live test on 2 RTSP cameras (real CCTV recordings, CPU only) stayed
   within 1.2 s of live, recovered a 20 s outage and exited cleanly: [docs/LIVE_E2E_TEST.md](docs/LIVE_E2E_TEST.md). Time-offset correction between cameras applies to recorded files only (see the roadmap).
 - Model weights carry training-data terms, some non-commercial ([docs/licences.md](docs/licences.md)).
 - OpenPose was not used: its licence is non-commercial only and its Caffe build often fails on new CUDA versions.

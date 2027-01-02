@@ -13,7 +13,10 @@ It does not measure attention, engagement or learning.
 - [ ] Cameras: use the room's CCTV only with written permission from the institute (no unauthorised CCTV access).
       Otherwise two phones or webcams on tripods at the front corners, as in `docs/deployment_architecture.md`.
 - [ ] Machine: one laptop (CPU is enough for 2 cameras at 2 fps with the lightweight preset) or a C-MInDS GPU node.
-- [ ] Calibrate each camera once with `calibrate_camera.py` and save the seat map.
+- [ ] Calibrate each camera once with `calibrate_camera.py` and save the seat map. List the cameras with their
+      `room_points` in `config.yaml` (front camera with `role: front`) and start without `--camera`. Without
+      calibration the app cannot match students across cameras: it then uses the front camera's count only,
+      `run_class` prints `[WARN] Camera fusion`, and the week-2 coverage row is NOT MEASURED.
 - [ ] Dry run in the empty room with 3-5 volunteers (`docs/multicamera_test_plan.md`, scripts S1-S4).
 - [ ] Once, on the class laptop: `python profile_cpu.py --threads default,all` and set `model.cpu_threads` in
       `config.yaml` to the faster setting. Note the total ms for 30 people: with 2 cameras at 2 frames/s it should
@@ -72,7 +75,7 @@ How each row is filled automatically (`summarize_session.py`, from the local dat
 | Measure | Stored per session / minute | PASS when |
 |---|---|---|
 | Visible-student count | `people_mean` per minute + observer sheet | median abs. error <= 10 % of class size (`compare_observer.py` rule) |
-| Coverage | fused `people_mean` vs `people_best_camera` (the best single camera's count before fusion) | session mean fused >= best single camera (N/A with 1 camera) |
+| Coverage | fused `people_mean` vs `people_best_camera` (the best single camera's count before fusion) | session mean fused >= best single camera (N/A with 1 camera; NOT MEASURED if the cameras are not calibrated, because nothing is fused) |
 | Live speed | `live_delay_s_max` / `_p95`: frame arrival in the app to pose result; `frames_skipped` | worst minute < 2 s. Camera encoding and network delay are not included; add a few hundred ms for an IP camera |
 | Reliability | session `end_reason` (completed, stopped_by_user, camera_lost, network_violation, error), `camera_reconnects`, `camera_dropout_s` | session finished, ended by itself or Ctrl+C |
 | Privacy | network audit setting, `end_reason`, small-group audit, image/video/audio files changed in the project folder during the session | audit on, no network stop, no such files, no small-group values |
