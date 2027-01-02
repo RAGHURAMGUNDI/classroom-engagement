@@ -4,4 +4,4 @@ Everything runs locally. No video is stored, no faces are recognised, and only
 per-minute class-level numbers are saved.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.9.0"
